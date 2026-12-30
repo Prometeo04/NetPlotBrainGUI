@@ -27,3 +27,11 @@ setup.log
 
 .DS_Store
 Thumbs.db
+
+# Proyecto de trading, no pertenece a este repo
+aria/
+scripts/
+tests/test_breadth_v1.py
+tests/test_concentration_v1.py
+tests/test_famafrench_v1.py
+tests/test_universe_v1.py
