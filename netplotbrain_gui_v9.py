@@ -44,7 +44,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image as PILImage, ImageTk
 
-VERSION = "9.8"
+VERSION = "9.9"
 
 
 # ══════════════════════════════════════════════
@@ -108,6 +108,9 @@ PALETA_COMUNIDADES = ["#1F5F8B", "#B5581E", "#3F7D4E", "#7A4E9C",
 # netplotbrain espera iniciales (L, R, S...), pero en pantalla se muestra el
 # nombre completo: «S» no dice nada a quien no conoce la convención.
 # El orden empareja cada plano con sus dos sentidos.
+# Debe ir a la par de FORMATO en generar_vista_previa.py
+FORMATO_VISTA_PREVIA = 2
+
 VISTAS_NOMBRE = [
     ("Sagital izquierdo", "L"),
     ("Sagital derecho", "R"),
@@ -1116,6 +1119,12 @@ class VistaPrevia(ttk.Frame):
                 if not meta_path.exists():
                     continue
                 meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                # Las vistas previas de versiones anteriores eran cortes por la
+                # mitad, con la anatomía interna y fondo negro. Se descartan
+                # para que se regeneren como proyección de la superficie, que
+                # es lo que se parece al render.
+                if meta.get("_formato", 1) < FORMATO_VISTA_PREVIA:
+                    continue
                 fondo = {}
                 for nombre, archivo in self.NOMBRES_ARCHIVO.items():
                     ruta_img = carpeta / archivo

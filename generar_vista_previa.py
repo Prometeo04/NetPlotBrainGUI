@@ -44,6 +44,12 @@ ASSETS = RAIZ / "assets"
 
 POR_OMISION = "MNI152NLin2009cAsym"
 
+# Sube cuando cambia el aspecto de las imágenes, para que las ya generadas con
+# el formato anterior se vuelvan a crear en vez de reutilizarse. La 1 eran
+# cortes por la mitad (anatomía interna, fondo negro); la 2 es la proyección
+# de la superficie, que se parece al render.
+FORMATO = 2
+
 # Los mismos que ofrece la aplicación. Los cohortes infantiles van del 1 al 11:
 # TemplateFlow no publica un cohorte 0.
 COHORTES_INFANTILES = list(range(1, 12))
@@ -253,40 +259,63 @@ def bordes_mm(affine, forma, eje):
     return bajo - medio, alto + medio
 
 
-def recortar_corte(datos, eje_fijo, eje_h, eje_v):
+def proyectar(datos, eje_fijo, eje_h, eje_v):
     """
-    Saca un corte 2D por la mitad del volumen y lo orienta para la pantalla:
-    filas = eje vertical de mayor a menor, columnas = eje horizontal de menor
-    a mayor.
-    """
-    indice = datos.shape[eje_fijo] // 2
-    corte = np.take(datos, indice, axis=eje_fijo)
+    Proyecta el volumen a lo largo del eje de visión, en vez de rebanarlo.
 
-    # Tras np.take, los dos ejes que quedan conservan su orden relativo.
+    Un corte por la mitad enseña la anatomía interna (cuerpo calloso,
+    ventrículos), que no se parece en nada al render: netplotbrain dibuja la
+    superficie exterior del cerebro, translúcida. Proyectar da justo eso —
+    la silueta que se ve desde esa dirección— y el valor de cada píxel es
+    cuánto cerebro hay a lo largo de ese rayo, que es lo que produce el
+    degradado de una superficie semitransparente.
+    """
+    # Máscara del cerebro. Los volúmenes desc-brain ya vienen recortados, así
+    # que basta con separar del fondo; el umbral relativo también sirve para
+    # un probseg (0 a 1) o para un T1w crudo.
+    finitos = datos[np.isfinite(datos)]
+    if finitos.size == 0:
+        mascara = np.zeros(datos.shape, dtype=bool)
+    else:
+        alto = float(np.percentile(finitos, 99))
+        mascara = datos > (alto * 0.08 if alto > 0 else 0)
+
+    grosor = mascara.mean(axis=eje_fijo)
+
+    # Tras promediar, los dos ejes que quedan conservan su orden relativo.
     ejes_restantes = [e for e in (0, 1, 2) if e != eje_fijo]
     pos_h = ejes_restantes.index(eje_h)
     pos_v = ejes_restantes.index(eje_v)
-
-    # Se quiere (vertical, horizontal) para que las filas sean el eje vertical.
-    corte = np.transpose(corte, (pos_v, pos_h))
+    grosor = np.transpose(grosor, (pos_v, pos_h))
     # La fila 0 debe ser el valor vertical máximo, y en el volumen el índice
     # crece hacia el valor positivo, así que se invierte.
-    return np.flipud(corte)
+    return np.flipud(grosor)
 
 
-def a_imagen(corte):
-    """Normaliza el corte a una imagen en escala de grises de 8 bits."""
+def a_imagen(grosor):
+    """
+    Pasa el mapa de grosor a una imagen que imite el render.
+
+    netplotbrain dibuja el cerebro en gris claro sobre fondo blanco, así que
+    aquí el fondo es blanco y el cerebro gris: cuanto más grueso, más oscuro.
+    Al revés que un corte de resonancia, donde el fondo es negro.
+    """
     from PIL import Image
 
-    v = corte.astype(np.float32)
-    bajo, alto = float(np.min(v)), float(np.max(v))
-    if alto > bajo:
-        v = (v - bajo) / (alto - bajo)
-    else:
-        v = np.zeros_like(v)
-    # Se aclara un poco el fondo para que los nodos de color resalten encima.
-    v = np.power(v, 0.85) * 215.0
-    return Image.fromarray(v.astype(np.uint8), mode="L")
+    v = grosor.astype(np.float32)
+    alto = float(v.max())
+    if alto > 0:
+        v = v / alto
+
+    # El render pinta la superficie casi plana y muy clara, con un borde
+    # nítido. Un degradado suave del grosor se vería como una nube y no se
+    # parecería: por eso el relleno arranca ya en un 35% de intensidad en
+    # cuanto hay algo de cerebro, y sube poco con el grosor.
+    hay = v > 0.02
+    relleno = np.where(hay, 0.35 + 0.65 * v, 0.0)
+    gris = 255.0 - relleno * 72.0   # fondo blanco; lo más grueso ~183
+
+    return Image.fromarray(gris.astype(np.uint8), mode="L")
 
 
 def generar(clave=POR_OMISION, ruta_nifti=None, destino=None, callback=None):
@@ -315,10 +344,10 @@ def generar(clave=POR_OMISION, ruta_nifti=None, destino=None, callback=None):
 
     datos, affine = cargar_volumen(volumen, mascara)
 
-    meta = {"_template": clave, "_origen": etiqueta}
+    meta = {"_formato": FORMATO, "_template": clave, "_origen": etiqueta}
     for nombre, eje_fijo, eje_h, eje_v in CORTES:
-        corte = recortar_corte(datos, eje_fijo, eje_h, eje_v)
-        imagen = a_imagen(corte)
+        proy = proyectar(datos, eje_fijo, eje_h, eje_v)
+        imagen = a_imagen(proy)
         imagen.save(carpeta / NOMBRE_ARCHIVO[nombre], optimize=True)
 
         h_min, h_max = bordes_mm(affine, datos.shape, eje_h)

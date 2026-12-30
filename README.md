@@ -155,7 +155,13 @@ muestran dónde va cayendo cada nodo, sobre cortes de un cerebro real. Así se
 detecta un signo invertido o una coordenada mal escrita antes de gastar minutos
 en un render.
 
-**Los cortes son los del template que tengas elegido.** Si cambias a un cohorte
+La vista previa **anticipa el render**: no es un corte por la mitad del
+cerebro (que mostraría el cuerpo calloso y los ventrículos, y no se parecería
+en nada a la figura final), sino la proyección de la superficie a lo largo de
+cada eje — la misma silueta que verás al generar la figura, en gris claro
+sobre blanco como la dibuja netplotbrain.
+
+**La silueta es la del template que tengas elegido.** Si cambias a un cohorte
 infantil o al cerebro de rata, el fondo cambia con él, con su tamaño real: el
 WHS de rata mide unos 19 mm de ancho frente a los 194 mm del MNI, y la vista
 previa lo refleja en lugar de dibujar siempre un cerebro adulto.
@@ -276,6 +282,13 @@ NetPlotBrainGUI/
   volumen de parcelación; la aplicación lo oculta en ese modo.
 - **La primera vez es lenta:** TemplateFlow descarga el template. El instalador
   puede adelantarse a eso.
+- **La vista previa escala cada template para llenar el recuadro**, así que
+  no sirve para comparar tamaños entre templates: un cerebro de recién nacido
+  y uno adulto se dibujan igual de grandes. Lo que sí cambia es la forma.
+- **El sagital de la vista previa sale espejeado respecto a la vista «Sagital
+  izquierdo»** del render: la vista previa pone Posterior a la izquierda, y
+  esa vista del render pone Anterior. Coincide, en cambio, con «Sagital
+  derecho».
 - **Las edades de las cohortes MNIInfant no están verificadas** contra la
   documentación de TemplateFlow. Los cohortes que existen son del **1 al 11**
   (no hay un cohorte 0; las versiones anteriores lo ofrecían y fallaba al

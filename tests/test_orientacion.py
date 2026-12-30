@@ -62,7 +62,9 @@ def volumen_con_marcador(marcador_mm, orientacion):
     """
     datos = np.zeros(FORMA, dtype=np.float32)
     affine = affine_ras()
-    datos[5:-5, 5:-5, 5:-5] = 0.3  # "cerebro" de fondo
+    # Sin "cerebro" de fondo a proposito: la vista previa ya no corta por la
+    # mitad sino que PROYECTA a lo largo del eje, asi que cualquier relleno
+    # envolveria al marcador y no se podria localizar.
 
     idx = [int(round((marcador_mm[e] - affine[e, 3]) / PASO)) for e in range(3)]
     datos[idx[0] - 1:idx[0] + 2, idx[1] - 1:idx[1] + 2, idx[2] - 1:idx[2] + 2] = 1.0
@@ -102,7 +104,7 @@ def probar_corte(nombre, orientacion, h_mm, v_mm):
 
     eje_fijo, eje_h, eje_v = EJES[nombre]
     marcador = [0.0, 0.0, 0.0]
-    marcador[eje_fijo] = plano_medio_mm(eje_fijo)
+    marcador[eje_fijo] = plano_medio_mm(eje_fijo)  # da igual: se proyecta
     marcador[eje_h] = h_mm
     marcador[eje_v] = v_mm
     marcador = tuple(marcador)
@@ -115,12 +117,13 @@ def probar_corte(nombre, orientacion, h_mm, v_mm):
         img = Image.open(gvp.ASSETS / gvp.NOMBRE_ARCHIVO[nombre])
         arr = np.asarray(img)
 
-        # El marcador vale 1.0 y el fondo 0.3: el máximo debe ser claramente el marcador.
-        if int(arr.max()) <= int(np.percentile(arr, 99)) // 2:
-            comprobar(False, f"{orientacion} {nombre}: el marcador no destaca del fondo")
+        # Tras el cambio de formato, el fondo es blanco (255) y lo que hay
+        # cerebro sale gris: el marcador es ahora el pixel MAS OSCURO.
+        if int(arr.min()) >= 250:
+            comprobar(False, f"{orientacion} {nombre}: el marcador no aparece")
             return
 
-        fila_max, col_max = np.unravel_index(int(np.argmax(arr)), arr.shape)
+        fila_max, col_max = np.unravel_index(int(np.argmin(arr)), arr.shape)
         col_esp, fila_esp = pixel_esperado(nombre, marcador, meta, img.size)
         dist = ((col_max - col_esp) ** 2 + (fila_max - fila_esp) ** 2) ** 0.5
         comprobar(dist <= 3.0,
