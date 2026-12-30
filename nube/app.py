@@ -42,7 +42,7 @@ MAX_NODOS = int(os.environ.get("MAX_NODOS", "500"))
 MAX_ARISTAS = int(os.environ.get("MAX_ARISTAS", "20000"))
 TOKEN = os.environ.get("TOKEN_NETPLOTBRAIN", "").strip()
 
-app = FastAPI(title="Servidor de renderizado NetPlotBrain", version="9.5")
+app = FastAPI(title="Servidor de renderizado NetPlotBrain", version="9.6")
 
 
 class Peticion(BaseModel):

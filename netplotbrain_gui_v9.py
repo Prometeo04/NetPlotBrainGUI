@@ -43,7 +43,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image as PILImage, ImageTk
 
-VERSION = "9.5"
+VERSION = "9.7"
 
 
 # ══════════════════════════════════════════════
@@ -104,7 +104,23 @@ PALETA_COMUNIDADES = ["#1F5F8B", "#B5581E", "#3F7D4E", "#7A4E9C",
 # ══════════════════════════════════════════════
 # Constantes
 # ══════════════════════════════════════════════
-VISTAS = ["L", "R", "S", "I", "A", "P", "preset-4", "preset-6", "360"]
+# netplotbrain espera iniciales (L, R, S...), pero en pantalla se muestra el
+# nombre completo: «S» no dice nada a quien no conoce la convención.
+# El orden empareja cada plano con sus dos sentidos.
+VISTAS_NOMBRE = [
+    ("Sagital izquierdo", "L"),
+    ("Sagital derecho", "R"),
+    ("Transversal superior", "S"),
+    ("Transversal inferior", "I"),
+    ("Coronal anterior", "A"),
+    ("Coronal posterior", "P"),
+    ("Sagital, coronal y transversal", "LSR"),
+    ("Cuatro vistas", "preset-4"),
+    ("Seis vistas", "preset-6"),
+    ("Giro de 360°", "360"),
+]
+VISTAS = [nombre for nombre, _ in VISTAS_NOMBRE]
+CODIGO_VISTA = {nombre: codigo for nombre, codigo in VISTAS_NOMBRE}
 ESTILOS = ["surface", "cloudy", "filled", "glass"]
 TIPOS_NODO = ["circles", "spheres", "parcels"]
 # 'parcels' pinta las parcelas del propio archivo de parcelación, así que solo
@@ -117,9 +133,14 @@ COLUMNAS_NODOS = ("x", "y", "z", "comunidad", "centralidad")
 COLUMNAS_ARISTAS = ("i", "j", "peso")
 
 ATLAS_TEMPLATEFLOW = {
-    "Schaefer 100 (7 redes)": {"atlas": "Schaefer2018", "desc": "100Parcels7Networks", "resolution": 1},
-    "Schaefer 200 (7 redes)": {"atlas": "Schaefer2018", "desc": "200Parcels7Networks", "resolution": 1},
-    "Schaefer 400 (7 redes)": {"atlas": "Schaefer2018", "desc": "400Parcels7Networks", "resolution": 1},
+    # resolution 2 (2 mm), no 1: con 'parcels', netplotbrain corre marching cubes
+    # sobre el volumen entero una vez por parcela, así que a 1 mm (8.5 millones
+    # de vóxeles) el número de polígonos se dispara y matplotlib se queda sin
+    # memoria antes de terminar. A 2 mm salen ~4 veces menos polígonos y la
+    # diferencia no se ve en una figura de este tamaño.
+    "Schaefer 100 (7 redes)": {"atlas": "Schaefer2018", "desc": "100Parcels7Networks", "resolution": 2},
+    "Schaefer 200 (7 redes)": {"atlas": "Schaefer2018", "desc": "200Parcels7Networks", "resolution": 2},
+    "Schaefer 400 (7 redes)": {"atlas": "Schaefer2018", "desc": "400Parcels7Networks", "resolution": 2},
 }
 
 # Nombres alternativos de columnas aceptados al importar (sin acentos, minúsculas).
@@ -138,7 +159,15 @@ FACTOR_ESFERA = 1.05
 
 # Escala aproximada del cerebro infantil respecto al adulto, solo para la vista
 # previa esquemática (raíz cúbica del cociente de volúmenes típicos).
-ESCALA_INFANTIL = [0.62, 0.66, 0.70, 0.74, 0.77, 0.83, 0.87, 0.90, 0.92, 0.94, 0.95, 0.96]
+# Cohortes de MNIInfant que TemplateFlow publica. No existe un cohorte 0:
+# pedirlo hacía fallar el render.
+COHORTES_INFANTILES = list(range(1, 12))
+
+# Tamaño aproximado del cerebro de cada cohorte respecto al adulto, indexado
+# por cohorte (el 1 es el más pequeño). Solo se usa para el dibujo esquemático
+# de respaldo; cuando hay cortes reales del template, estos ya traen su escala.
+ESCALA_INFANTIL = {1: 0.62, 2: 0.66, 3: 0.70, 4: 0.74, 5: 0.77, 6: 0.83,
+                   7: 0.87, 8: 0.90, 9: 0.92, 10: 0.94, 11: 0.95}
 
 URL_COLAB = "https://colab.research.google.com/"
 URL_BINDER = "https://mybinder.org/v2/gh/wiheto/netplotbrain/main"
@@ -1036,7 +1065,13 @@ class VistaPrevia(ttk.Frame):
         self._job = None
         self.lienzos = {}
         self._fotos = {}  # referencias vivas a los ImageTk.PhotoImage (si no, Tk las recicla)
-        self.fondo = self._cargar_fondo_real()
+
+        self.clave_template = None    # template que se está mostrando
+        self.fondos = {}              # caché en memoria: clave -> cortes ya cargados
+        self._generando = set()       # claves cuyo fondo se está generando ahora
+        self._sin_fondo = set()       # claves que ya se intentaron y no se pudieron
+        self.fondo = None
+
         fila = ttk.Frame(self, style="Panel.TFrame")
         fila.pack(fill="both", expand=True)
         for k, nombre in enumerate(self.CORTES):
@@ -1049,35 +1084,123 @@ class VistaPrevia(ttk.Frame):
             cv.pack(fill="both", expand=True)
             cv.bind("<Configure>", lambda e: self.programar())
             self.lienzos[nombre] = cv
-        texto_pie = ("Cortes reales (template ligero descargado con generar_vista_previa.py)."
-                    if self.fondo else "Vista esquemática aproximada. No representa el template real.")
-        self.etq_pie = ttk.Label(self, text=texto_pie, style="Sec.TLabel")
+        self.etq_pie = ttk.Label(self, text="", style="Sec.TLabel")
         self.etq_pie.pack(anchor="w", pady=(4, 0))
+        self._actualizar_pie()
 
-    def _cargar_fondo_real(self):
+    # ── fondo por template ──
+    @staticmethod
+    def _carpeta_assets():
+        return Path(__file__).resolve().parent / "assets"
+
+    def _cargar_de_disco(self, clave):
         """
-        Si existe assets/preview_*.png + preview_meta.json (generados con
-        generar_vista_previa.py a partir de un template real), los usa como
-        fondo. Si falta cualquier cosa o algo falla, se sigue con el dibujo
-        esquemático de siempre — esto nunca es un error para el usuario.
+        Lee assets/<clave>/preview_*.png + preview_meta.json.
+
+        Si falta cualquier cosa o algo falla, se devuelve None y se sigue con
+        el dibujo esquemático de siempre: esto nunca es un error para el
+        usuario.
         """
         try:
-            carpeta_assets = Path(__file__).resolve().parent / "assets"
-            meta_path = carpeta_assets / "preview_meta.json"
-            if not meta_path.exists():
-                return None
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            fondo = {}
-            for nombre, archivo in self.NOMBRES_ARCHIVO.items():
-                ruta_img = carpeta_assets / archivo
-                if nombre not in meta or not ruta_img.exists():
-                    return None
-                datos = dict(meta[nombre])
-                datos["imagen"] = PILImage.open(ruta_img).convert("L")
-                fondo[nombre] = datos
-            return fondo
+            base = self._carpeta_assets()
+            carpetas = [base / clave]
+            if clave == "MNI152NLin2009cAsym":
+                carpetas.append(base)  # instalaciones anteriores, sin subcarpeta
+            for carpeta in carpetas:
+                meta_path = carpeta / "preview_meta.json"
+                if not meta_path.exists():
+                    continue
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                fondo = {}
+                for nombre, archivo in self.NOMBRES_ARCHIVO.items():
+                    ruta_img = carpeta / archivo
+                    if nombre not in meta or not ruta_img.exists():
+                        fondo = None
+                        break
+                    datos = dict(meta[nombre])
+                    datos["imagen"] = PILImage.open(ruta_img).convert("L")
+                    fondo[nombre] = datos
+                if fondo:
+                    fondo["_origen"] = meta.get("_origen", "")
+                    return fondo
+            return None
         except Exception:
             return None
+
+    def fijar_template(self, clave, ruta_nifti=None):
+        """
+        Cambia el template cuyos cortes se usan de fondo.
+
+        Si todavía no se han generado, se generan en segundo plano para no
+        congelar la ventana: mientras tanto se dibuja el esquema.
+        """
+        if clave == self.clave_template and self.fondo is not None:
+            return
+        self.clave_template = clave
+        self.fondo = self.fondos.get(clave)
+        if self.fondo is None and clave:
+            self.fondo = self._cargar_de_disco(clave)
+            if self.fondo is not None:
+                self.fondos[clave] = self.fondo
+            elif clave not in self._generando and clave not in self._sin_fondo:
+                self._generar_en_segundo_plano(clave, ruta_nifti)
+        self._actualizar_pie()
+        self.programar()
+
+    def _generar_en_segundo_plano(self, clave, ruta_nifti=None):
+        """
+        Descarga y recorta el template en un hilo aparte.
+
+        La primera vez hay que bajar el volumen (normalmente menos de 1 MB) y
+        eso tarda unos segundos; en un hilo, la ventana sigue respondiendo y
+        se puede seguir escribiendo coordenadas mientras tanto.
+        """
+        self._generando.add(clave)
+        self._actualizar_pie()
+
+        def _trabajo():
+            error = None
+            try:
+                sys.path.insert(0, str(Path(__file__).resolve().parent))
+                import generar_vista_previa as gvp
+                gvp.generar(clave, ruta_nifti=ruta_nifti)
+            except BaseException as e:  # noqa: BLE001
+                error = e
+                Registro.escribir(f"No se pudo generar la vista previa de {clave}",
+                                  traceback.format_exc())
+            self.after(0, lambda: self._termino_generacion(clave, error))
+
+        threading.Thread(target=_trabajo, daemon=True).start()
+
+    def _termino_generacion(self, clave, error):
+        self._generando.discard(clave)
+        if error is None:
+            fondo = self._cargar_de_disco(clave)
+            if fondo is not None:
+                self.fondos[clave] = fondo
+            else:
+                self._sin_fondo.add(clave)
+        else:
+            self._sin_fondo.add(clave)
+        # Solo se refresca si el usuario sigue en ese template
+        if clave == self.clave_template:
+            self.fondo = self.fondos.get(clave)
+            self._actualizar_pie()
+            self.programar()
+
+    def _actualizar_pie(self):
+        clave = self.clave_template
+        if clave and clave in self._generando:
+            texto = f"Preparando los cortes de {clave}… (puedes seguir trabajando)"
+        elif self.fondo is not None:
+            origen = self.fondo.get("_origen") or ""
+            texto = f"Cortes reales de {clave}" + (f" · {origen}" if origen else "")
+        elif clave and clave in self._sin_fondo:
+            texto = (f"Vista esquemática: no se pudieron obtener cortes de {clave} "
+                     "(¿sin conexión?). No afecta al render.")
+        else:
+            texto = "Vista esquemática aproximada. No representa el template real."
+        self.etq_pie.configure(text=texto)
 
     def fijar_escala(self, escala):
         self.escala = escala
@@ -1124,17 +1247,36 @@ class VistaPrevia(ttk.Frame):
             def px(hh, vv):
                 return ox + esc * hh, oy - esc * vv
 
+            dibujado_fondo = False
             if datos_fondo is not None:
                 # La imagen real ya cubre exactamente [h0,h1]x[v0,v1], así que se
                 # escala al mismo tamaño en pantalla que usa px() para los nodos.
                 aw = max(int(round(esc * (h1 - h0))), 1)
                 ah = max(int(round(esc * (v1 - v0))), 1)
-                img = datos_fondo["imagen"].resize((aw, ah), PILImage.LANCZOS)
-                foto = ImageTk.PhotoImage(img)
-                self._fotos[nombre] = foto  # evita que Tk la recicle
-                x0, y0 = px(h0, v1)  # esquina superior-izquierda de la imagen en pantalla
-                cv.create_image(x0, y0, image=foto, anchor="nw")
-            else:
+                try:
+                    img = datos_fondo["imagen"].resize((aw, ah), PILImage.LANCZOS)
+                    # master explícito: sin él, ImageTk usa el root por omisión de
+                    # tkinter, que no siempre es esta ventana, y la imagen puede
+                    # quedar registrada en otro intérprete y «no existir» al usarla.
+                    foto = ImageTk.PhotoImage(img, master=cv)
+                    x0, y0 = px(h0, v1)  # esquina superior-izquierda en pantalla
+                    cv.create_image(x0, y0, image=foto, anchor="nw")
+                    # La referencia se guarda DESPUÉS de dibujar: al sustituir la
+                    # anterior, Python la destruye y Tk borra su imagen, así que
+                    # conviene que el dibujo ya esté hecho.
+                    self._fotos[nombre] = foto
+                    dibujado_fondo = True
+                except Exception:
+                    # Un corte que no se pueda pintar no debe dejar los otros dos
+                    # en blanco: se cae al esquema solo para este.
+                    self._fotos.pop(nombre, None)
+            # El esquema solo se dibuja cuando no hay cortes reales para este
+            # template: sus formas están hechas a escala del cerebro adulto y
+            # con los límites de cfg["lim"], así que pintarlas sobre los
+            # límites de otro template (la rata, por ejemplo) las dejaría
+            # fuera de sitio. Si había imagen y falló, se deja el fondo vacío
+            # y los nodos se siguen viendo en su posición correcta.
+            if datos_fondo is None:
                 formas, (cx, cy) = self._formas(nombre)
                 for pts, _ in formas:
                     escalados = [(cx + (p[0] - cx) * self.escala, cy + (p[1] - cy) * self.escala) for p in pts]
@@ -1192,6 +1334,7 @@ class AplicacionNetPlotBrain:
         self.ruta_template_nifti = None
         self.ruta_nodos_nifti = None
         self.ruta_matriz = None
+        self.matriz_activa = None   # la matriz en memoria; solo una a la vez
         self.modo_nodos = tk.StringVar(value="tabla")     # tabla | nifti | atlas
         self.modo_aristas = tk.StringVar(value="tabla")   # tabla | matriz
         self.diag_recursos = None
@@ -1274,7 +1417,7 @@ class AplicacionNetPlotBrain:
         self.fila_voxel.pack(fill="x", pady=2)
 
         seccion("Visualización")
-        self.var_vista = tk.StringVar(value="preset-4")
+        self.var_vista = tk.StringVar(value="Cuatro vistas")
         combo("Vista", self.var_vista, VISTAS)
         self.var_hemisferio = tk.StringVar(value="ambos")
         combo("Hemisferio", self.var_hemisferio, HEMISFERIOS)
@@ -1344,6 +1487,8 @@ class AplicacionNetPlotBrain:
         ttk.Label(marco_prev, text="Vista previa en tiempo real", style="Seccion.TLabel").pack(anchor="w")
         self.vista_previa = VistaPrevia(marco_prev, self)
         self.vista_previa.pack(fill="x", pady=(4, 0))
+        # Carga los cortes del template que viene seleccionado al abrir
+        self.vista_previa.fijar_template(self._nombre_template(self.var_template.get()))
 
         # Barra de estado
         pie = ttk.Frame(self.raiz, style="Fondo.TFrame")
@@ -1397,16 +1542,36 @@ class AplicacionNetPlotBrain:
                             command=self._actualizar_fuente).pack(side="left", padx=(0, 14))
         ttk.Label(p, text="Matriz cuadrada (NxN) en CSV, Excel (.xlsx / .xls) o NumPy (.npy)",
                   style="Panel.TLabel").pack(anchor="w", pady=(8, 2))
-        self.etq_matriz = ttk.Label(p, text="Ningún archivo seleccionado", style="Sec.TLabel")
-        self.etq_matriz.pack(anchor="w", padx=12)
-        ttk.Button(p, text="Seleccionar matriz…", command=self._elegir_matriz).pack(anchor="w", pady=4)
-        self.etq_estado_matriz = ttk.Label(p, text="", style="Aviso.TLabel", justify="left")
-        self.etq_estado_matriz.pack(anchor="w", pady=10)
+
+        # Recuadro de la matriz activa. Solo puede haber una cargada a la vez:
+        # al cargar otra, sustituye a la anterior. Por eso aquí se ve siempre
+        # cuál está en uso y hay un botón para quitarla.
+        caja = ttk.Frame(p, style="Caja.TFrame", padding=10)
+        caja.pack(fill="x", pady=(4, 8))
+        ttk.Label(caja, text="Matriz en uso", style="Seccion.TLabel").pack(anchor="w")
+        self.etq_matriz = ttk.Label(caja, text="Ninguna", style="Sec.TLabel")
+        self.etq_matriz.pack(anchor="w", pady=(2, 0))
+        self.etq_estado_matriz = ttk.Label(caja, text="", style="Panel.TLabel", justify="left")
+        self.etq_estado_matriz.pack(anchor="w", pady=(2, 0))
+
+        botones = ttk.Frame(p, style="Panel.TFrame")
+        botones.pack(anchor="w", pady=4)
+        ttk.Button(botones, text="Cargar matriz…",
+                   command=self._elegir_matriz).pack(side="left", padx=(0, 8))
+        # Se deshabilita con la bandera de estado, no con la opción state= del
+        # constructor: mezclar las dos deja el botón sin responder aunque la
+        # bandera se limpie después.
+        self.btn_quitar_matriz = ttk.Button(botones, text="Quitar matriz",
+                                            command=self._quitar_matriz)
+        self.btn_quitar_matriz.pack(side="left")
+        self.btn_quitar_matriz.state(["disabled"])
+        self._refrescar_caja_matriz()
 
     # ── listas / nombres de templates ──
     def _lista_templates(self):
         items = ["— Adulto —", "MNI152NLin2009cAsym", "MNI152NLin6Asym", "OASIS30ANTs", "— Infante —"]
-        for i in range(12):
+        # TemplateFlow publica los cohortes del 1 al 11; no existe un cohorte 0.
+        for i in COHORTES_INFANTILES:
             items.append(f"MNIInfant_cohort-{i}")
         items += ["— Otros —", "WHS (rata)", "NIfTI personalizado…"]
         return items
@@ -1433,8 +1598,26 @@ class AplicacionNetPlotBrain:
         escala = 1.0
         m = re.search(r"MNIInfant_cohort-(\d+)", nombre)
         if m:
-            escala = ESCALA_INFANTIL[min(int(m.group(1)), len(ESCALA_INFANTIL) - 1)]
+            escala = ESCALA_INFANTIL.get(int(m.group(1)), 1.0)
         self.vista_previa.fijar_escala(escala)
+        self._refrescar_fondo_vista_previa(nombre)
+
+    def _refrescar_fondo_vista_previa(self, nombre=None):
+        """Pone en la vista previa los cortes del template que esté elegido."""
+        if nombre is None:
+            nombre = self._nombre_template(self.var_template.get())
+        if nombre is None:
+            return
+        if nombre == "__custom__":
+            ruta = self.ruta_template_nifti
+            if ruta and os.path.exists(ruta):
+                # Una clave por archivo, para no mezclar los cortes de dos NIfTI
+                clave = "custom_" + re.sub(r"\W+", "_", Path(ruta).stem)[:40]
+                self.vista_previa.fijar_template(clave, ruta_nifti=ruta)
+            else:
+                self.vista_previa.fijar_template(None)
+            return
+        self.vista_previa.fijar_template(nombre)
 
     # ── datos / vista previa ──
     def _datos_cambiaron(self):
@@ -1447,6 +1630,13 @@ class AplicacionNetPlotBrain:
         except ValueError:
             xyz = None
         self.vista_previa.fijar_candidato(xyz)
+
+    def _codigo_vista(self):
+        """El código que entiende netplotbrain ('L', 'preset-4'...) a partir del
+        nombre que se muestra en pantalla ('Sagital izquierdo'...)."""
+        elegido = self.var_vista.get()
+        # Una configuración de una versión anterior pudo guardar ya el código
+        return CODIGO_VISTA.get(elegido, elegido)
 
     def _actualizar_fuente(self):
         # Con nodos desde tabla, 'parcels' no es una opción válida: se retira del
@@ -1496,6 +1686,7 @@ class AplicacionNetPlotBrain:
         if p:
             self.ruta_template_nifti = p
             self.etq_nifti.configure(text=Path(p).name)
+            self._refrescar_fondo_vista_previa()
 
     def _elegir_nodos_nifti(self):
         p = filedialog.askopenfilename(title="NIfTI de parcelación", filetypes=[("NIfTI", "*.nii *.nii.gz")])
@@ -1526,6 +1717,27 @@ class AplicacionNetPlotBrain:
             text=f"Atlas seleccionado: {nombre}\nSe descargará al generar la figura si aún no existe.")
         self._actualizar_fuente()
 
+    def _refrescar_caja_matriz(self):
+        """Pone al día el recuadro «Matriz en uso» y el botón de quitar."""
+        if self.matriz_activa is None:
+            self.etq_matriz.configure(text="Ninguna")
+            self.etq_estado_matriz.configure(
+                text="Las aristas se toman de la tabla de la pestaña «Aristas».")
+            self.btn_quitar_matriz.state(["disabled"])
+            return
+        filas, cols = self.matriz_activa.shape
+        enlaces = int((self.matriz_activa != 0).sum())
+        if filas == cols:  # una matriz simétrica cuenta cada enlace dos veces
+            import numpy as _np
+            if _np.allclose(self.matriz_activa, self.matriz_activa.T):
+                enlaces = int(((self.matriz_activa != 0).sum() -
+                               (_np.diag(self.matriz_activa) != 0).sum()) // 2)
+        self.etq_matriz.configure(text=Path(self.ruta_matriz).name)
+        self.etq_estado_matriz.configure(
+            text=f"{filas}×{cols}  ·  {enlaces} conexiones distintas de cero\n"
+                 f"Cargar otra la sustituye: solo se usa una a la vez.")
+        self.btn_quitar_matriz.state(["!disabled"])
+
     def _elegir_matriz(self):
         p = filedialog.askopenfilename(
             title="Matriz de adyacencia",
@@ -1540,13 +1752,47 @@ class AplicacionNetPlotBrain:
             if errs:
                 messagebox.showerror("Matriz no válida", "\n".join(errs))
                 return
+            anterior = Path(self.ruta_matriz).name if self.ruta_matriz else None
+
+            # La matriz se guarda en memoria, no solo su ruta: así lo que se
+            # dibuja es exactamente lo que dice el recuadro, aunque el archivo
+            # cambie en el disco después.
+            self.matriz_activa = mat
             self.ruta_matriz = p
             self.modo_aristas.set("matriz")
-            self.etq_matriz.configure(text=Path(p).name)
-            self.etq_estado_matriz.configure(text=f"Matriz de {mat.shape[0]}×{mat.shape[1]} cargada.")
-            self._actualizar_fuente()
+            self._tras_cambiar_matriz()
+
+            if anterior and anterior != Path(p).name:
+                self.var_estado.set(f"Matriz sustituida: {anterior} → {Path(p).name}. "
+                                    "Pulsa «Generar figura» para verla.")
+            else:
+                self.var_estado.set(f"Matriz {Path(p).name} cargada ({mat.shape[0]}×{mat.shape[1]}). "
+                                    "Pulsa «Generar figura» para verla.")
         except Exception as e:
             messagebox.showerror("Error al leer la matriz", str(e))
+
+    def _quitar_matriz(self):
+        if self.matriz_activa is None:
+            return
+        nombre = Path(self.ruta_matriz).name if self.ruta_matriz else "la matriz"
+        self.matriz_activa = None
+        self.ruta_matriz = None
+        self.modo_aristas.set("tabla")
+        self._tras_cambiar_matriz()
+        self.var_estado.set(f"Se quitó {nombre}. Las aristas vuelven a salir de la tabla.")
+
+    def _tras_cambiar_matriz(self):
+        """
+        Todo lo que depende de la matriz, en un solo sitio.
+
+        Al cargar o quitar una matriz cambian las aristas, así que hay que
+        poner al día el recuadro, la línea de fuente activa y la vista previa;
+        si no, la pantalla seguiría mostrando las conexiones anteriores.
+        """
+        self._refrescar_caja_matriz()
+        self._actualizar_fuente()
+        if hasattr(self, "vista_previa"):
+            self.vista_previa.programar()
 
     # ── archivero de templates ──
     def _abrir_archivero(self):
@@ -1757,7 +2003,7 @@ class AplicacionNetPlotBrain:
         # específico de la tarea sale justo antes de renderizar. Aquí solo se resalta la cabecera
         # (en ámbar) si, con los ajustes actuales, el equipo no alcanzaría; el detalle está en «Recursos».
         motivos, _ = Recursos.problemas(diag, self.var_estilo.get(), self.var_voxel.get(),
-                                        self.var_vista.get(), self.var_cuadros.get(),
+                                        self._codigo_vista(), self.var_cuadros.get(),
                                         self.var_tipo_nodo.get())
         self.lbl_recursos.configure(fg="#F2C879" if motivos else C["cabecera_txt2"])
 
@@ -1766,7 +2012,7 @@ class AplicacionNetPlotBrain:
             messagebox.showinfo("Recursos", "Todavía se están analizando los recursos del equipo.")
             return
         motivos, ajustes = Recursos.problemas(self.diag_recursos, self.var_estilo.get(), self.var_voxel.get(),
-                                              self.var_vista.get(), self.var_cuadros.get(),
+                                              self._codigo_vista(), self.var_cuadros.get(),
                                               self.var_tipo_nodo.get())
         self.aviso_recursos(motivos, ajustes, contexto="manual")
 
@@ -2183,14 +2429,15 @@ class AplicacionNetPlotBrain:
                         df_a, _ = ValidadorDatos.limpiar_aristas(df_a, n_nodos)
                 aristas = df_a
         else:
-            if not self.ruta_matriz:
-                messagebox.showerror("Error", "No hay una matriz de adyacencia cargada.")
+            if self.matriz_activa is None:
+                messagebox.showerror("Error", "No hay una matriz de adyacencia cargada.\n\n"
+                                              "Ve a la pestaña «Matriz de adyacencia» y pulsa "
+                                              "«Cargar matriz…».")
                 return None
-            try:
-                aristas = leer_matriz_archivo(self.ruta_matriz)
-            except Exception as e:
-                messagebox.showerror("Error", f"No se pudo leer la matriz:\n{e}")
-                return None
+            # Se usa la copia en memoria, la misma que anuncia el recuadro
+            # «Matriz en uso», en vez de releer el archivo: lo que se dibuja es
+            # entonces exactamente lo que el usuario cargó.
+            aristas = self.matriz_activa
             errs = ValidadorDatos.matriz(aristas, n_nodos)
             if errs:
                 messagebox.showerror("Matriz no válida", "\n".join(errs))
@@ -2203,12 +2450,20 @@ class AplicacionNetPlotBrain:
             "template_style": self.var_estilo.get(),
             "template_alpha": self.var_opacidad.get() / 100.0,
             "template_voxelsize": voxel,
-            "view": self.var_vista.get(),
+            "view": self._codigo_vista(),
             "title": self.var_titulo.get(),
             "node_type": self.var_tipo_nodo.get(),
             "node_scale": escala,
             "node_alpha": 0.9,
         }
+        if kw["node_type"] == "parcels":
+            # netplotbrain dibuja cada parcela como una malla propia, y
+            # matplotlib tiene que ordenarlas todas por profundidad. Con
+            # step_size 1 un atlas de 100 parcelas pasa de 1.5 millones de
+            # polígonos por panel; con 2 baja a unos 380 mil y el render tarda
+            # cerca de tres veces menos, sin diferencia visible a este tamaño.
+            kw["surface_resolution"] = 2
+
         if kw["view"] == "360":
             kw["frames"] = int(self.var_cuadros.get())
         hemi = self.var_hemisferio.get()
@@ -2483,13 +2738,34 @@ class AplicacionNetPlotBrain:
             return
         ruta = filedialog.asksaveasfilename(
             title="Guardar imagen", defaultextension=".png",
-            filetypes=[("PNG", "*.png"), ("SVG", "*.svg"), ("PDF", "*.pdf")])
+            filetypes=[("PNG", "*.png"), ("TIFF", "*.tif *.tiff"),
+                       ("SVG", "*.svg"), ("PDF", "*.pdf")])
         if not ruta:
             return
         fig = self.ultima_figura
 
         def trabajo():
-            fig.savefig(ruta, dpi=300, bbox_inches="tight", facecolor="white")
+            es_tiff = ruta.lower().endswith((".tif", ".tiff"))
+            extra = {}
+            if es_tiff:
+                # LZW es compresión sin pérdida: la piden muchas revistas y deja
+                # el archivo mucho más pequeño que un TIFF en crudo, sin tocar
+                # un solo píxel.
+                extra["pil_kwargs"] = {"compression": "tiff_lzw"}
+            fig.savefig(ruta, dpi=300, bbox_inches="tight", facecolor="white", **extra)
+            if es_tiff:
+                # matplotlib escribe el TIFF en RGBA, y varios sistemas de envío
+                # de revistas rechazan el canal alfa. Como el fondo ya es blanco
+                # y opaco, pasarlo a RGB no cambia lo que se ve.
+                try:
+                    with PILImage.open(ruta) as im:
+                        if im.mode in ("RGBA", "LA", "P"):
+                            fondo = PILImage.new("RGB", im.size, "white")
+                            rgba = im.convert("RGBA")
+                            fondo.paste(rgba, mask=rgba.split()[-1])
+                            fondo.save(ruta, compression="tiff_lzw", dpi=(300, 300))
+                except Exception:
+                    pass  # el TIFF ya está escrito; el modo es un extra
             return ruta
 
         def listo(res):
@@ -2526,6 +2802,9 @@ def configurar_estilos(raiz, fuente):
     estilo.configure(".", background=C["panel"], foreground=C["texto"], font=base)
     estilo.configure("Fondo.TFrame", background=C["fondo"])
     estilo.configure("Panel.TFrame", background=C["panel"])
+    # Recuadro con borde para destacar un estado (la matriz en uso, por ejemplo)
+    estilo.configure("Caja.TFrame", background=C["panel"],
+                     relief="solid", borderwidth=1)
     estilo.configure("TFrame", background=C["panel"])
     estilo.configure("Panel.TLabel", background=C["panel"], foreground=C["texto"])
     estilo.configure("TLabel", background=C["panel"], foreground=C["texto"])

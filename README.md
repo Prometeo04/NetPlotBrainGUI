@@ -134,6 +134,34 @@ muestran dónde va cayendo cada nodo, sobre cortes de un cerebro real. Así se
 detecta un signo invertido o una coordenada mal escrita antes de gastar minutos
 en un render.
 
+**Los cortes son los del template que tengas elegido.** Si cambias a un cohorte
+infantil o al cerebro de rata, el fondo cambia con él, con su tamaño real: el
+WHS de rata mide unos 19 mm de ancho frente a los 194 mm del MNI, y la vista
+previa lo refleja en lugar de dibujar siempre un cerebro adulto.
+
+La primera vez que eliges un template, la aplicación baja su volumen más ligero
+(normalmente menos de 1 MB) y lo recorta **en segundo plano**: puedes seguir
+escribiendo mientras tanto, y los cortes aparecen al terminar. Después quedan
+en caché y el cambio es instantáneo. Si no hay conexión, se usa el dibujo
+esquemático y se avisa; el render no se ve afectado.
+
+También funciona con tu propio NIfTI: al seleccionarlo, la vista previa se
+genera a partir de ese archivo.
+
+Para prepararlos todos de una vez, sin esperar la primera vez que eliges cada
+uno:
+
+```bash
+python generar_vista_previa.py --todos
+```
+
+Cada template usa el archivo más ligero que TemplateFlow publique para él, y no
+todos ofrecen lo mismo: el MNI tiene un T1w ya recortado al cerebro, MNIInfant
+hay que recortarlo con su máscara, y el WHS de rata no tiene T1w, así que se usa
+su mapa de probabilidad. La elección va por los **milímetros reales** de cada
+resolución, no por el número de `res`, porque ese número es un índice arbitrario
+(en MNI152NLin6Asym, `res-02` son 2 mm pero `res-05` son 0.8 mm).
+
 ### Controles
 
 - **Estilo del template:** `surface`, `cloudy`, `glass`, `filled`
@@ -208,7 +236,7 @@ NetPlotBrainGUI/
 │   ├── Dockerfile
 │   ├── requirements.txt
 │   └── README.md             # Opciones de alojamiento y privacidad
-├── assets/                   # Imágenes de vista previa (las crea el setup)
+├── assets/                   # Cortes de vista previa, uno por template (los crea la app)
 ├── LICENSE
 └── README.md
 ```
@@ -228,9 +256,11 @@ NetPlotBrainGUI/
 - **La primera vez es lenta:** TemplateFlow descarga el template. El instalador
   puede adelantarse a eso.
 - **Las edades de las cohortes MNIInfant no están verificadas** contra la
-  documentación de TemplateFlow. Si tu trabajo depende de la edad exacta de una
-  cohorte, confírmala en [templateflow.org](https://www.templateflow.org) antes
-  de publicar.
+  documentación de TemplateFlow. Los cohortes que existen son del **1 al 11**
+  (no hay un cohorte 0; las versiones anteriores lo ofrecían y fallaba al
+  renderizar). Si tu trabajo depende de la edad exacta de una cohorte,
+  confírmala en [templateflow.org](https://www.templateflow.org) antes de
+  publicar.
 
 ---
 

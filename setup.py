@@ -386,7 +386,10 @@ def generar_vista_previa():
     if not script.exists():
         aviso("No se encontró generar_vista_previa.py; se usará el dibujo esquemático.")
         return
-    if (RAIZ / "assets" / "preview_meta.json").exists():
+    # Cada template guarda sus cortes en assets/<template>/. La aplicación
+    # genera los de los demás cuando los eliges; aquí solo se prepara el que
+    # viene seleccionado al abrir.
+    if (RAIZ / "assets" / "MNI152NLin2009cAsym" / "preview_meta.json").exists():
         ok("Las imágenes de vista previa ya existen.")
         return
     print("  Descargando un template ligero y generando los cortes (unos 450 KB)...")

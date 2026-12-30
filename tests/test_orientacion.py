@@ -20,7 +20,7 @@ from pathlib import Path
 import nibabel as nib
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import generar_vista_previa as gvp  # noqa: E402
 
 FORMA = (60, 72, 50)
@@ -111,7 +111,7 @@ def probar_corte(nombre, orientacion, h_mm, v_mm):
     assets_real = gvp.ASSETS
     gvp.ASSETS = Path(tempfile.mkdtemp()) / "assets"
     try:
-        meta = gvp.generar(ruta)
+        meta = gvp.generar('prueba', ruta_nifti=ruta, destino=gvp.ASSETS)
         img = Image.open(gvp.ASSETS / gvp.NOMBRE_ARCHIVO[nombre])
         arr = np.asarray(img)
 
