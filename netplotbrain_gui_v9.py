@@ -19,6 +19,7 @@ Autor: Jesús Manuel Segovia Luna (Prometeo04)
 import sys
 import os
 import csv
+import queue
 import json
 import re
 import time
@@ -43,7 +44,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image as PILImage, ImageTk
 
-VERSION = "9.7"
+VERSION = "9.8"
 
 
 # ══════════════════════════════════════════════
@@ -1068,7 +1069,10 @@ class VistaPrevia(ttk.Frame):
 
         self.clave_template = None    # template que se está mostrando
         self.fondos = {}              # caché en memoria: clave -> cortes ya cargados
-        self._generando = set()       # claves cuyo fondo se está generando ahora
+        self._generando = set()       # claves encoladas o generándose ahora
+        self._pendientes = queue.Queue()   # templates por generar, en orden
+        self._resultados = queue.Queue()   # los ya generados, para el hilo principal
+        self._hilo_generar = None          # el único trabajador
         self._sin_fondo = set()       # claves que ya se intentaron y no se pudieron
         self.fondo = None
 
@@ -1087,6 +1091,7 @@ class VistaPrevia(ttk.Frame):
         self.etq_pie = ttk.Label(self, text="", style="Sec.TLabel")
         self.etq_pie.pack(anchor="w", pady=(4, 0))
         self._actualizar_pie()
+        self._vaciar_resultados()   # se reprograma solo cada 200 ms
 
     # ── fondo por template ──
     @staticmethod
@@ -1149,30 +1154,72 @@ class VistaPrevia(ttk.Frame):
 
     def _generar_en_segundo_plano(self, clave, ruta_nifti=None):
         """
-        Descarga y recorta el template en un hilo aparte.
+        Pone el template en la cola para descargarlo y recortarlo.
 
-        La primera vez hay que bajar el volumen (normalmente menos de 1 MB) y
-        eso tarda unos segundos; en un hilo, la ventana sigue respondiendo y
-        se puede seguir escribiendo coordenadas mientras tanto.
+        Se encola en lugar de lanzar un hilo por template: al ir probando
+        templates uno tras otro se acumulaban varias generaciones a la vez,
+        cada una con su volumen en memoria (el de la rata son 16 millones de
+        vóxeles), y en un equipo con poca RAM libre eso lo deja de rodillas.
         """
+        if clave in self._generando:
+            return
         self._generando.add(clave)
+        self._pendientes.put((clave, ruta_nifti))
         self._actualizar_pie()
+        self._arrancar_trabajador()
+
+    def _arrancar_trabajador(self):
+        """
+        Crea, una sola vez, el hilo que atiende la cola.
+
+        El hilo se queda bloqueado en get() en vez de terminar cuando la cola
+        se vacía. Con un hilo que arranca y para había una carrera: si se
+        encolaba un template justo mientras el hilo estaba saliendo, nadie lo
+        recogía y la vista previa se quedaba en «Preparando…» para siempre.
+        """
+        if self._hilo_generar is not None and self._hilo_generar.is_alive():
+            return
 
         def _trabajo():
-            error = None
-            try:
-                sys.path.insert(0, str(Path(__file__).resolve().parent))
-                import generar_vista_previa as gvp
-                gvp.generar(clave, ruta_nifti=ruta_nifti)
-            except BaseException as e:  # noqa: BLE001
-                error = e
-                Registro.escribir(f"No se pudo generar la vista previa de {clave}",
-                                  traceback.format_exc())
-            self.after(0, lambda: self._termino_generacion(clave, error))
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            while True:
+                clave, ruta_nifti = self._pendientes.get()   # espera aquí
+                error = None
+                try:
+                    import generar_vista_previa as gvp
+                    # Con callback para que generar() no escriba en la consola:
+                    # con varios en cola la salida se entremezclaba y no se
+                    # entendía de cuál era cada línea.
+                    gvp.generar(clave, ruta_nifti=ruta_nifti, callback=lambda _m: None)
+                except BaseException as e:  # noqa: BLE001
+                    error = e
+                    Registro.escribir(f"No se pudo generar la vista previa de {clave}",
+                                      traceback.format_exc())
+                # El resultado va a otra cola en vez de llamar a self.after()
+                # desde aquí: en Tkinter todo lo que toca la ventana tiene que
+                # salir del hilo principal, y hacerlo desde este fallaba en
+                # silencio, dejando la vista previa anclada en «Preparando…».
+                self._resultados.put((clave, error))
 
-        threading.Thread(target=_trabajo, daemon=True).start()
+        self._hilo_generar = threading.Thread(target=_trabajo, daemon=True)
+        self._hilo_generar.start()
+
+    def _vaciar_resultados(self):
+        """Recoge en el hilo principal lo que el hilo trabajador dejó listo."""
+        while True:
+            try:
+                clave, error = self._resultados.get_nowait()
+            except queue.Empty:
+                break
+            self._termino_generacion(clave, error)
+        self.after(200, self._vaciar_resultados)
 
     def _termino_generacion(self, clave, error):
+        if clave not in self._generando:
+            # Ya se atendió. Rematar dos veces no rompe nada, pero volvería a
+            # leer los PNG del disco sin motivo, así que se corta aquí: esto
+            # deja la función en exactamente-una-vez por construcción.
+            return
         self._generando.discard(clave)
         if error is None:
             fondo = self._cargar_de_disco(clave)

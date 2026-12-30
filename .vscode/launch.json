@@ -1,0 +1,25 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      // F5 abre la aplicación. Usa el intérprete seleccionado en VS Code,
+      // que settings.json ya apunta al .venv.
+      "name": "NetPlotBrain GUI",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/netplotbrain_gui_v9.py",
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}",
+      "justMyCode": true
+    },
+    {
+      "name": "Generar vista previa (todos los templates)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/generar_vista_previa.py",
+      "args": ["--todos"],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}

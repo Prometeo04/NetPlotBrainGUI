@@ -1,0 +1,20 @@
+{
+  // Apunta al entorno aislado que crea setup.py. Sin esto, VS Code usaría el
+  // Python del sistema, que no tiene las librerías de la aplicación (y que
+  // probablemente tenga numpy 2.x, incompatible con netplotbrain).
+  // En Linux o macOS cambia "Scripts/python.exe" por "bin/python".
+  "python.defaultInterpreterPath": "${workspaceFolder}/.venv/Scripts/python.exe",
+
+  "python.terminal.activateEnvironment": true,
+
+  "files.exclude": {
+    "**/__pycache__": true,
+    "**/*.pyc": true
+  },
+
+  // assets/ se regenera solo; no hace falta verlo en el explorador
+  "search.exclude": {
+    "**/.venv": true,
+    "**/assets": true
+  }
+}

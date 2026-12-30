@@ -87,6 +87,27 @@ dentro de la carpeta. El resultado es el mismo.
 
 ---
 
+### Abrirlo en VS Code
+
+```bash
+cd NetPlotBrainGUI
+code .
+```
+
+El repo trae `.vscode/` ya configurado: VS Code toma el intérprete del `.venv`
+y **F5** abre la aplicación. Si es la primera vez, acepta la extensión de
+Python que te sugiera.
+
+Si F5 no funciona, casi siempre es que VS Code eligió otro intérprete:
+`Ctrl+Shift+P` → *Python: Select Interpreter* → el que diga `.venv`.
+
+Desde la terminal integrada también sirve:
+
+```powershell
+.venv\Scripts\python.exe netplotbrain_gui_v9.py    # Windows
+.venv/bin/python netplotbrain_gui_v9.py             # Linux y macOS
+```
+
 ## Qué puede hacer
 
 ### Datos de entrada
