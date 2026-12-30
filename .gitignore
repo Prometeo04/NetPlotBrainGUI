@@ -23,6 +23,7 @@ assets/
 # Configuración local de la aplicación
 .netplotbrain_gui.json
 .netplotbrain_gui.log
+setup.log
 
 .DS_Store
 Thumbs.db

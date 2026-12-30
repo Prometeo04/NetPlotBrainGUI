@@ -31,6 +31,18 @@ El instalador se encarga de todo:
 6. Descarga los templates de TemplateFlow (opcional, te pregunta).
 7. Crea un acceso directo en el escritorio (Windows).
 
+### Si el instalador falla o se queda colgado
+
+Todo lo que el instalador imprime queda también en **`setup.log`**, con marca
+de tiempo en cada línea y la salida completa de pip. Si la ventana se cierra
+sola o el proceso muere sin decir nada, ahí está en qué paso se quedó.
+
+La causa más común en Windows es el **antivirus**: bloquea la creación de
+ejecutables nuevos dentro de `.venv`. Si un paso se cuelga o falla sin
+explicación, añade la carpeta del proyecto a las exclusiones (Seguridad de
+Windows → Protección contra virus → Administrar la configuración →
+Exclusiones → Agregar una carpeta) y vuelve a ejecutar el instalador.
+
 ### Por qué el entorno aislado importa
 
 netplotbrain necesita **numpy<2.0**. Si instalaras eso en tu Python global,

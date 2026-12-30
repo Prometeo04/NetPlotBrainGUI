@@ -44,7 +44,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image as PILImage, ImageTk
 
-VERSION = "9.9"
+VERSION = "9.10"
 
 
 # ══════════════════════════════════════════════

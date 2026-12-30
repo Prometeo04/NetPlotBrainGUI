@@ -31,6 +31,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent
@@ -46,37 +47,90 @@ APP = "netplotbrain_gui_v9.py"
 
 
 # ──────────────────────────────────────────────────────────────────────
+# Bitácora
+# ──────────────────────────────────────────────────────────────────────
+# Todo lo que sale por pantalla se guarda también en setup.log. Hace falta
+# porque un antivirus puede matar el instalador a media faena, o la ventana
+# puede cerrarse sola: sin un archivo no queda forma de saber en qué paso se
+# quedó ni qué dijo pip.
+RUTA_LOG = RAIZ / "setup.log"
+_ARRANQUE = time.time()
+
+
+def anotar(texto, solo_log=False):
+    """Escribe en la bitácora con marca de tiempo, y en pantalla salvo que no."""
+    if not solo_log:
+        print(texto)
+    try:
+        with RUTA_LOG.open("a", encoding="utf-8", errors="replace") as f:
+            f.write(f"[{time.time() - _ARRANQUE:7.1f}s] {texto}\n")
+    except Exception:
+        pass   # la bitácora nunca debe ser motivo de otro error
+
+
+def iniciar_log():
+    try:
+        RUTA_LOG.write_text(
+            f"Instalador de NetPlotBrain GUI\n"
+            f"{time.strftime('%Y-%m-%d %H:%M:%S')}\n"
+            f"Python {sys.version.split()[0]} en {platform.system()} "
+            f"{platform.release()} ({platform.machine()})\n"
+            f"Carpeta: {RAIZ}\n"
+            + "=" * 68 + "\n", encoding="utf-8")
+    except Exception:
+        pass
+
+
+# ──────────────────────────────────────────────────────────────────────
 # Utilidades de consola
 # ──────────────────────────────────────────────────────────────────────
 def titulo(texto):
-    print()
-    print("=" * 68)
-    print(f"  {texto}")
-    print("=" * 68)
+    anotar("")
+    anotar("=" * 68)
+    anotar(f"  {texto}")
+    anotar("=" * 68)
 
 
 def paso(n, total, texto):
-    print(f"\n[{n}/{total}] {texto}")
+    anotar(f"\n[{n}/{total}] {texto}")
 
 
 def ok(texto):
-    print(f"  OK  {texto}")
+    anotar(f"  OK  {texto}")
 
 
 def aviso(texto):
-    print(f"  !   {texto}")
+    anotar(f"  !   {texto}")
 
 
 def error(texto):
-    print(f"  X   {texto}")
+    anotar(f"  X   {texto}")
 
 
 def correr(cmd, **kw):
-    """Ejecuta un comando mostrando su salida. Devuelve True si salió bien."""
+    """
+    Ejecuta un comando enseñando su salida y guardándola en la bitácora.
+
+    Se lee línea por línea en vez de esperar al final para que, si algo se
+    queda colgado, se vea exactamente en qué iba.
+    """
+    silencioso = kw.pop("stdout", None) is subprocess.DEVNULL
+    kw.pop("stderr", None)
     try:
-        subprocess.check_call(cmd, **kw)
-        return True
-    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+        anotar(f"  $ {' '.join(str(c) for c in cmd)}", solo_log=True)
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True,
+                                errors="replace", bufsize=1, **kw)
+        for linea in proc.stdout:
+            linea = linea.rstrip()
+            if linea:
+                anotar(f"      {linea}", solo_log=silencioso)
+        proc.wait()
+        if proc.returncode != 0:
+            anotar(f"  (terminó con código {proc.returncode})", solo_log=True)
+        return proc.returncode == 0
+    except (FileNotFoundError, OSError) as e:
+        anotar(f"  (no se pudo ejecutar: {type(e).__name__}: {e})", solo_log=True)
         return False
 
 
@@ -531,7 +585,19 @@ def crear_acceso_directo():
 # ──────────────────────────────────────────────────────────────────────
 # Programa principal
 # ──────────────────────────────────────────────────────────────────────
+def pista_antivirus():
+    """Lo que hay que mirar cuando un paso falla sin explicación."""
+    anotar("")
+    anotar("  Si el paso se quedó colgado o murió sin decir nada, suele ser el")
+    anotar("  antivirus: bloquea que se creen ejecutables nuevos dentro de .venv.")
+    anotar("  Para descartarlo, añade esta carpeta a las exclusiones:")
+    anotar(f"    {RAIZ}")
+    anotar("  En Windows Defender: Seguridad de Windows → Protección contra virus")
+    anotar("  → Administrar la configuración → Exclusiones → Agregar una carpeta.")
+
+
 def main():
+    iniciar_log()
     titulo("Instalador de NetPlotBrain GUI")
     print("  Carpeta de instalación:")
     print(f"    {RAIZ}")
@@ -550,14 +616,19 @@ def main():
 
     paso(2, total, "Creando el entorno virtual")
     if not crear_venv(python_base):
+        pista_antivirus()
+        anotar(f"\n  Detalle en: {RUTA_LOG}")
         return 1
 
     paso(3, total, "Instalando las librerías")
     if not instalar_librerias():
+        pista_antivirus()
+        anotar(f"\n  Detalle en: {RUTA_LOG}")
         return 1
 
     paso(4, total, "Comprobando tkinter")
     if not revisar_tkinter():
+        anotar(f"\n  Detalle en: {RUTA_LOG}")
         return 1
 
     paso(5, total, "Generando las imágenes de vista previa")
@@ -570,6 +641,8 @@ def main():
     crear_acceso_directo()
 
     titulo("Instalación terminada")
+    anotar(f"  Tardó {time.time() - _ARRANQUE:.0f} segundos.")
+    anotar(f"  Queda el detalle completo en:  {RUTA_LOG}")
     print("  La aplicación quedó aislada en .venv: las versiones que necesita")
     print("  (numpy<2.0 entre otras) no afectan a tus otros proyectos.")
     print()
