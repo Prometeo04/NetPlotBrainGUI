@@ -44,7 +44,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image as PILImage, ImageTk
 
-VERSION = "9.10"
+VERSION = "9.14"
 
 
 # ══════════════════════════════════════════════
@@ -555,8 +555,18 @@ class Recursos:
             puntos += 2
         elif estilo == "cloudy":
             puntos += 1
+        # Cuántas veces se dibuja la escena. Importa porque con 'parcels' cada
+        # panel vuelve a mallar todas las regiones: medido en el equipo del
+        # usuario, Schaefer 100 tarda ~2 min con cuatro vistas y ~30 s con una.
+        paneles = {"preset-4": 4, "preset-6": 6, "LSR": 3}.get(vista, 1)
+
         if node_type == "parcels":
-            puntos += 5  # parcels pinta cada región del atlas en 3D; render muy lento
+            # El coste va por panel, no es una suma fija: de ahí que parcels
+            # con cuatro vistas salga 'pesado' y con una sola, 'moderado'.
+            puntos += 3 + paneles
+        elif estilo == "filled" and paneles > 1:
+            puntos += paneles // 2
+
         if voxel is not None:
             if voxel <= 1:
                 puntos += 3
@@ -582,11 +592,16 @@ class Recursos:
             nivel, _ = Recursos.estimar_tarea(estilo, voxel, vista, frames, node_type)
 
         requiere_gb = {"ligero": 1.0, "moderado": 2.5, "pesado": 5.0}.get(nivel, 2.0)
-        if libre is not None and libre < requiere_gb:
+        # El 0.9 deja un margen: la RAM libre cambia de un segundo a otro, y
+        # avisar porque faltan centésimas de giga solo genera ruido. Además se
+        # redondea igual en los dos números: con :.0f, 2.5 se imprimía como
+        # «2», y el aviso quedaba diciendo que te falta memoria y a la vez que
+        # necesitas menos de la que tienes.
+        if libre is not None and libre < requiere_gb * 0.9:
             if nivel:
                 motivos.append(
-                    f"Esta configuración ({nivel}) suele necesitar más RAM libre de la que "
-                    f"tienes ahora ({libre:.1f} GB; se recomiendan ~{requiere_gb:.0f} GB).")
+                    f"Esta configuración ({nivel}) necesita unos {requiere_gb:.1f} GB de RAM "
+                    f"libre, y ahora mismo hay {libre:.1f} GB.")
             else:
                 motivos.append(f"Memoria RAM libre baja: {libre:.1f} GB.")
         if total is not None and total < 8.0 and nivel in (None, "moderado", "pesado"):
@@ -2512,13 +2527,26 @@ class AplicacionNetPlotBrain:
             "node_scale": escala,
             "node_alpha": 0.9,
         }
+        if kw["node_type"] == "parcels" and "node_color" not in kw:
+            # netplotbrain usa node_color='salmon' por omisión y se lo pasa tal
+            # cual como colormap a las parcelas, así que las pintaba TODAS del
+            # mismo rosa y el atlas se veía como un bloque. tab20 da 20 colores
+            # bien separados que se repiten cada 20 etiquetas: las parcelas
+            # vecinas quedan de colores distintos, que es de lo que se trata.
+            # Tiene que ser un colormap cualitativo; netplotbrain lee
+            # .colors del colormap y los continuos antiguos no lo tienen.
+            kw["node_color"] = "tab20"
+
         if kw["node_type"] == "parcels":
-            # netplotbrain dibuja cada parcela como una malla propia, y
-            # matplotlib tiene que ordenarlas todas por profundidad. Con
-            # step_size 1 un atlas de 100 parcelas pasa de 1.5 millones de
-            # polígonos por panel; con 2 baja a unos 380 mil y el render tarda
-            # cerca de tres veces menos, sin diferencia visible a este tamaño.
-            kw["surface_resolution"] = 2
+            # Hay que fijarlo en 1: netplotbrain trae 2 por omisión, y con 2
+            # marching cubes muestrea un vóxel sí y otro no. Las parcelaciones
+            # corticales como Schaefer son una cinta de apenas dos vóxeles de
+            # grosor a 2 mm, así que la cinta desaparece y el render muere con
+            # «No surface found at the given iso value».
+            # Lo que vuelve esto manejable no es adelgazar la malla sino pedir
+            # el atlas a 2 mm en vez de 1 (ver ATLAS_TEMPLATEFLOW): mismo
+            # detalle, ocho veces menos vóxeles que recorrer por parcela.
+            kw["surface_resolution"] = 1
 
         if kw["view"] == "360":
             kw["frames"] = int(self.var_cuadros.get())

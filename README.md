@@ -289,8 +289,11 @@ NetPlotBrainGUI/
 - **El estilo `filled` es muy lento.** En nuestras mediciones tardó unos 100
   segundos incluso con voxel size 4, cerca de 350 veces más que `surface`. La
   aplicación avisa antes de usarlo.
-- **`parcels` es lento y necesita un atlas.** Pinta cada región en 3D y puede
-  tardar varios minutos. No funciona con datos de tabla, porque necesita un
+- **`parcels` es lento y necesita un atlas.** Pinta cada región en 3D, una vez
+  por panel. Medido en un portátil con 16 GB: Schaefer 100 tarda unos **2
+  minutos con cuatro vistas** y unos **30 segundos con una sola**. Schaefer 400
+  multiplica eso por cuatro, así que para atlas grandes conviene usar una vista
+  mientras ajustas y pasar a cuatro solo para la figura final. No funciona con datos de tabla, porque necesita un
   volumen de parcelación; la aplicación lo oculta en ese modo.
 - **La primera vez es lenta:** TemplateFlow descarga el template. El instalador
   puede adelantarse a eso.
