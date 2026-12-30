@@ -5,7 +5,7 @@ sobrevivir a que se encole algo justo cuando el trabajador se queda ocioso.
 import sys, time, threading, types
 from collections import Counter
 from pathlib import Path
-RAIZ = Path(__file__).resolve().parent.parent if (Path(__file__).resolve().parent.name=='tests') else Path('/home/claude/build')
+RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 src = open(RAIZ/'netplotbrain_gui_v9.py').read().replace('raiz.mainloop()','pass')
 ns = {'__name__':'__main__','__file__':str(RAIZ/'netplotbrain_gui_v9.py')}
