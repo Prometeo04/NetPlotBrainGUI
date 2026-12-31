@@ -315,17 +315,58 @@ def venv_ve_el_sistema():
     return False
 
 
+def venv_esta_sano():
+    """
+    ¿El .venv existente sirve para algo?
+
+    No basta con que exista python.exe y que pyvenv.cfg diga lo correcto. Un
+    intento de recreación interrumpido a medias (porque VS Code tenía abierto
+    el python.exe del entorno, por ejemplo) deja un .venv que arranca pero con
+    el pip destrozado: "No module named pip.__main__". El instalador lo daba
+    por bueno y moría tres pasos después, al instalar numpy, culpando a la
+    conexión a internet. Aquí se comprueba lo único que importa: que su pip
+    responda.
+    """
+    return capturar([str(python_del_venv()), "-m", "pip", "--version"]) is not None
+
+
+def borrar_venv():
+    """
+    Borra el .venv y confirma que se fue de verdad.
+
+    shutil.rmtree con ignore_errors=True se traga el fallo cuando Windows tiene
+    algún archivo bloqueado, y entonces la creación siguiente muere con un
+    "Permission denied" que no dice nada de la causa real.
+    """
+    shutil.rmtree(VENV, ignore_errors=True)
+    if not VENV.exists():
+        return True
+    error("No se pudo borrar el .venv anterior: hay algo usándolo.")
+    print("      Lo normal es VS Code (su extensión de Python ejecuta el")
+    print("      python.exe del entorno), la propia aplicación abierta, o una")
+    print("      terminal con el entorno activado.")
+    print("      Cierra VS Code y la aplicación, y vuelve a lanzar el instalador")
+    print("      desde una terminal normal.")
+    return False
+
+
 def crear_venv(python_base):
     if python_del_venv().exists():
         v = version_de(str(python_del_venv()))
         if v not in VERSIONES_OK:
             aviso("El .venv existente tiene una versión de Python incompatible; se recrea.")
-            shutil.rmtree(VENV, ignore_errors=True)
+            if not borrar_venv():
+                return False
         elif venv_ve_el_sistema():
             aviso("El .venv existente se creó con la configuración antigua, que deja")
             print("      entrar librerías del sistema. Se recrea para que quede aislado")
             print("      de verdad (se vuelven a descargar las librerías).")
-            shutil.rmtree(VENV, ignore_errors=True)
+            if not borrar_venv():
+                return False
+        elif not venv_esta_sano():
+            aviso("El .venv existente está dañado (su pip no arranca); se recrea.")
+            if not borrar_venv():
+                return False
         else:
             ok(f"Ya existe un .venv aislado con Python {v[0]}.{v[1]}; se reutiliza.")
             return True
@@ -585,8 +626,29 @@ def crear_acceso_directo():
 # ──────────────────────────────────────────────────────────────────────
 # Programa principal
 # ──────────────────────────────────────────────────────────────────────
+def parece_cosa_del_antivirus():
+    """
+    ¿El fallo encaja con un antivirus, o ya sabemos qué pasó?
+
+    La pista se mostraba en cualquier fallo, y acaba despistando: cuando el
+    error real es "pip no arranca" o "no hay conexión", mandar al usuario a
+    tocar las exclusiones de Windows Defender es mandarlo a perder el rato.
+    Solo tiene sentido ante un permiso denegado o una muerte sin explicación.
+    """
+    try:
+        texto = Path(RUTA_LOG).read_text(encoding="utf-8", errors="ignore").lower()
+    except Exception:
+        return True                      # sin log del que fiarse, mejor darla
+    delatores = ("permission denied", "acceso denegado", "winerror 5",
+                 "winerror 32", "being used by another process",
+                 "errno 13", "operación anulada", "virus")
+    return any(d in texto for d in delatores)
+
+
 def pista_antivirus():
     """Lo que hay que mirar cuando un paso falla sin explicación."""
+    if not parece_cosa_del_antivirus():
+        return
     anotar("")
     anotar("  Si el paso se quedó colgado o murió sin decir nada, suele ser el")
     anotar("  antivirus: bloquea que se creen ejecutables nuevos dentro de .venv.")

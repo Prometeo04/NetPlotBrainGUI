@@ -340,6 +340,11 @@ NetPlotBrainGUI/
   multiplica eso por cuatro, así que para atlas grandes conviene usar una vista
   mientras ajustas y pasar a cuatro solo para la figura final. No funciona con datos de tabla, porque necesita un
   volumen de parcelación; la aplicación lo oculta en ese modo.
+- **Cierra VS Code antes de reinstalar.** Su extensión de Python ejecuta el
+  `python.exe` del `.venv` cada pocos segundos, y Windows no deja reemplazar
+  un ejecutable en uso. Si el instalador tiene que rehacer el entorno mientras
+  VS Code está abierto, falla con `Permission denied`. Desde la v9.18 lo dice
+  en lugar de dejarte adivinando.
 - **La primera vez es lenta:** TemplateFlow descarga el template. El instalador
   puede adelantarse a eso.
 - **La vista previa escala cada template para llenar el recuadro.** Se hace a
