@@ -212,10 +212,13 @@ la vista previa se da la vuelta con ellas, etiquetas incluidas, para que no
 tengas que hacer el espejo mentalmente. El coronal y el transversal no se
 tocan: en esos dos la orientación no depende de la vista.
 
-**Cada corte lleva barra de escala.** Abajo a la izquierda, con una medida
-redonda (1, 2, 5, 10… mm) elegida para ocupar alrededor de un cuarto del
-ancho. Es lo que te deja comparar tamaños entre templates, ya que la silueta
-se escala para llenar el recuadro.
+**Los tres cortes comparten escala, y cada uno lleva su barra.** Un
+milímetro mide lo mismo en el sagital, el coronal y el transversal, así que
+lo que se ve más grande es más grande; manda el corte más apretado para que
+ninguno se salga. La barra va abajo a la izquierda, con una medida redonda
+(1, 2, 5, 10… mm) que ocupa alrededor de un cuarto del ancho, y es lo que te
+deja comparar tamaños también **entre templates**, ya que el conjunto se
+escala para aprovechar los recuadros.
 
 **El Estilo y el Hemisferio también se reflejan.** Al cambiar el estilo, el
 fondo cambia de tono como lo hará el render: `glass` casi transparente,
@@ -347,10 +350,11 @@ NetPlotBrainGUI/
   en lugar de dejarte adivinando.
 - **La primera vez es lenta:** TemplateFlow descarga el template. El instalador
   puede adelantarse a eso.
-- **La vista previa escala cada template para llenar el recuadro.** Se hace a
-  propósito: a escala real, el cerebro de rata (19 mm) quedaría del 10 % del
-  recuadro y no se vería nada. Para no perder el dato, cada corte lleva una
-  **barra de escala** abajo a la izquierda, como en una figura de artículo.
+- **La vista previa escala cada template para llenar el recuadro.** Los tres
+  cortes comparten escala entre sí, pero no entre templates: a escala real
+  común, el cerebro de rata (19 mm) quedaría del 10 % del recuadro y no se
+  vería nada. Para no perder el dato, cada corte lleva una **barra de
+  escala** abajo a la izquierda, como en una figura de artículo.
 - **Las edades de las cohortes MNIInfant no están verificadas** contra la
   documentación de TemplateFlow. Los cohortes que existen son del **1 al 11**
   (no hay un cohorte 0; las versiones anteriores lo ofrecían y fallaba al

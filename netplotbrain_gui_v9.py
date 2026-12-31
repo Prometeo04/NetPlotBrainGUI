@@ -44,7 +44,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image as PILImage, ImageTk
 
-VERSION = "9.18"
+VERSION = "9.19"
 
 
 # ══════════════════════════════════════════════
@@ -1562,10 +1562,39 @@ class VistaPrevia(ttk.Frame):
                     ([(-9, -20), (9, -20), (8, -58), (-8, -58)], True)], (0, 30)
         return [(_elipse(0, -17.5, 70, 87.5, huevo=0.16), True)], (0, -17.5)
 
+    def _limites(self, nombre):
+        """Extensión en milímetros que ocupa un corte: (h0, h1, v0, v1)."""
+        datos_fondo = self.fondo.get(nombre) if self.fondo else None
+        if datos_fondo is not None:
+            return (datos_fondo["h_min"], datos_fondo["h_max"],
+                    datos_fondo["v_min"], datos_fondo["v_max"])
+        return self.CORTES[nombre]["lim"]
+
+    def _escala_comun(self):
+        """
+        Píxeles por milímetro, la misma para los tres cortes.
+
+        Antes cada corte se escalaba por su cuenta para llenar su recuadro, y
+        salían a zoom distinto: el sagital marcaba 50 mm en su barra de escala
+        y el transversal 100 mm, porque el cerebro es más largo que ancho y
+        cada panel aprovechaba el hueco como podía. Comparar un corte con otro
+        exigía leer las barras. Con una escala común, lo que se ve grande es
+        grande. Manda el corte más apretado, para que ninguno se salga.
+        """
+        escalas = []
+        for nombre, cv in self.lienzos.items():
+            h0, h1, v0, v1 = self._limites(nombre)
+            if h1 <= h0 or v1 <= v0:
+                continue
+            w, h = max(cv.winfo_width(), 60), max(cv.winfo_height(), 60)
+            escalas.append(min((w - 26) / (h1 - h0), (h - 22) / (v1 - v0)))
+        return min(escalas) if escalas else 1.0
+
     def dibujar(self):
         self._job = None
         df = self.app.editor_nodos.obtener_dataframe()
         aristas = self.app.editor_aristas.obtener_dataframe()
+        esc_comun = self._escala_comun()
         for nombre, cv in self.lienzos.items():
             cfg = self.CORTES[nombre]
             cv.delete("all")
@@ -1577,7 +1606,7 @@ class VistaPrevia(ttk.Frame):
                 v0, v1 = datos_fondo["v_min"], datos_fondo["v_max"]
             else:
                 h0, h1, v0, v1 = cfg["lim"]
-            esc = min((w - 26) / (h1 - h0), (h - 22) / (v1 - v0))
+            esc = esc_comun
             # El render, visto desde la izquierda, pone Anterior a la izquierda;
             # desde la derecha, al revés. El sagital de la vista previa sigue a
             # la vista elegida para que las dos imágenes se puedan comparar.
