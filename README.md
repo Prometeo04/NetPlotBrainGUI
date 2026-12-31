@@ -167,6 +167,27 @@ en un artículo o una presentación, donde el pie lo pone el documento; y un
 título vacío no reserva hueco arriba, así que el cerebro aprovecha todo el
 alto.
 
+### Rótulos de los paneles
+
+netplotbrain rotula cada panel en inglés y diciendo desde **dónde se mira**,
+no qué se ve: «Right (left hemisphere)» es mirar desde la derecha un cerebro
+al que se le quitó el hemisferio derecho, o sea, la **cara interna del
+hemisferio izquierdo**. La aplicación los reescribe en español y en términos
+de lo que aparece en el panel:
+
+| netplotbrain | NetPlotBrainGUI |
+|---|---|
+| `Left (left hemisphere)` | Hemisferio izquierdo, cara externa |
+| `Right (left hemisphere)` | Hemisferio izquierdo, cara interna |
+| `Right (right hemisphere)` | Hemisferio derecho, cara externa |
+| `Left (right hemisphere)` | Hemisferio derecho, cara interna |
+| `Left` / `Right` | Sagital izquierdo / derecho |
+| `Anterior` / `Posterior` | Coronal anterior / posterior |
+| `Superior` / `Inferior` | Transversal superior / inferior |
+
+Vale tanto para el render local como para el de la nube. Un título que
+escribas tú no se toca.
+
 ### Vista previa en tiempo real
 
 Mientras escribes coordenadas, tres cortes (sagital, coronal y transversal)

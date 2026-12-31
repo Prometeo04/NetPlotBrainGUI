@@ -44,7 +44,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image as PILImage, ImageTk
 
-VERSION = "9.16"
+VERSION = "9.17"
 
 
 # ══════════════════════════════════════════════
@@ -140,6 +140,64 @@ VISTAS_NOMBRE = [
 ]
 VISTAS = [nombre for nombre, _ in VISTAS_NOMBRE]
 CODIGO_VISTA = {nombre: codigo for nombre, codigo in VISTAS_NOMBRE}
+
+# netplotbrain rotula cada panel en inglés, con un repertorio cerrado: una de
+# seis direcciones, y entre paréntesis el hemisferio cuando se ha filtrado
+# (plotting/plot_title.py). Se traducen después de generar la figura.
+#
+# Los nombres que pone netplotbrain dicen desde DÓNDE se mira, no qué se ve.
+# "Right (left hemisphere)" es mirar desde la derecha un cerebro al que se le
+# quitó el hemisferio derecho: lo que aparece es la cara interna del
+# hemisferio izquierdo. Aquí se rotula lo que se ve, que es lo que el lector
+# de la figura necesita saber.
+_DIRECCION_ES = {
+    "Left":      "Sagital izquierdo",
+    "Right":     "Sagital derecho",
+    "Anterior":  "Coronal anterior",
+    "Posterior": "Coronal posterior",
+    "Superior":  "Transversal superior",
+    "Inferior":  "Transversal inferior",
+}
+_CARA_SAGITAL = {          # (dirección, hemisferio) -> cara que queda a la vista
+    ("Left", "left"):   "Hemisferio izquierdo, cara externa",
+    ("Right", "left"):  "Hemisferio izquierdo, cara interna",
+    ("Right", "right"): "Hemisferio derecho, cara externa",
+    ("Left", "right"):  "Hemisferio derecho, cara interna",
+}
+_HEMISFERIO_ES = {"left": "hemisferio izquierdo", "right": "hemisferio derecho"}
+
+
+def rotulo_en_espanol(titulo):
+    """Traduce el rótulo de un panel. Devuelve None si no lo reconoce."""
+    if not titulo:
+        return None
+    texto = titulo.strip()
+    hemisferio = None
+    for lado in ("left", "right"):
+        sufijo = f" ({lado} hemisphere)"
+        if texto.endswith(sufijo):
+            hemisferio = lado
+            texto = texto[: -len(sufijo)]
+            break
+    if texto not in _DIRECCION_ES:
+        return None                      # un rótulo que puso el usuario: no se toca
+    if hemisferio is None:
+        return _DIRECCION_ES[texto]
+    if (texto, hemisferio) in _CARA_SAGITAL:
+        return _CARA_SAGITAL[(texto, hemisferio)]
+    return f"{_DIRECCION_ES[texto]} ({_HEMISFERIO_ES[hemisferio]})"
+
+
+def traducir_rotulos(fig):
+    """Reescribe en español los rótulos que netplotbrain puso en cada panel."""
+    for ax in fig.axes:
+        try:
+            nuevo = rotulo_en_espanol(ax.get_title())
+        except Exception:
+            continue
+        if nuevo:
+            ax.set_title(nuevo)
+    return fig
 ESTILOS = ["surface", "cloudy", "filled", "glass"]
 TIPOS_NODO = ["circles", "spheres", "parcels"]
 # 'parcels' pinta las parcelas del propio archivo de parcelación, así que solo
@@ -2923,6 +2981,7 @@ class AplicacionNetPlotBrain:
         def trabajo():
             plt.close("all")
             fig, _ax = netplotbrain.plot(**kw)
+            traducir_rotulos(fig)
             buf = BytesIO()
             fig.savefig(buf, format="png", dpi=150, facecolor="white", bbox_inches="tight")
             return fig, buf.getvalue()
