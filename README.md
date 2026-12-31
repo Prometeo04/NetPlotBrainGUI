@@ -160,6 +160,13 @@ i,j,peso
 
 - `peso` (opcional): controla el grosor de la línea y permite filtrar por umbral.
 
+### Título de la figura
+
+La figura sale **sin título** salvo que escribas uno. Lo normal es que acabe
+en un artículo o una presentación, donde el pie lo pone el documento; y un
+título vacío no reserva hueco arriba, así que el cerebro aprovecha todo el
+alto.
+
 ### Vista previa en tiempo real
 
 Mientras escribes coordenadas, tres cortes (sagital, coronal y transversal)
@@ -177,6 +184,17 @@ sobre blanco como la dibuja netplotbrain.
 infantil o al cerebro de rata, el fondo cambia con él, con su tamaño real: el
 WHS de rata mide unos 19 mm de ancho frente a los 194 mm del MNI, y la vista
 previa lo refleja en lugar de dibujar siempre un cerebro adulto.
+
+**El sagital sigue a la vista que elijas.** La vista «Sagital izquierdo» del
+render pone Anterior a la izquierda y «Sagital derecho» lo pone a la derecha;
+la vista previa se da la vuelta con ellas, etiquetas incluidas, para que no
+tengas que hacer el espejo mentalmente. El coronal y el transversal no se
+tocan: en esos dos la orientación no depende de la vista.
+
+**Cada corte lleva barra de escala.** Abajo a la izquierda, con una medida
+redonda (1, 2, 5, 10… mm) elegida para ocupar alrededor de un cuarto del
+ancho. Es lo que te deja comparar tamaños entre templates, ya que la silueta
+se escala para llenar el recuadro.
 
 **El Estilo y el Hemisferio también se reflejan.** Al cambiar el estilo, el
 fondo cambia de tono como lo hará el render: `glass` casi transparente,
@@ -303,13 +321,10 @@ NetPlotBrainGUI/
   volumen de parcelación; la aplicación lo oculta en ese modo.
 - **La primera vez es lenta:** TemplateFlow descarga el template. El instalador
   puede adelantarse a eso.
-- **La vista previa escala cada template para llenar el recuadro**, así que
-  no sirve para comparar tamaños entre templates: un cerebro de recién nacido
-  y uno adulto se dibujan igual de grandes. Lo que sí cambia es la forma.
-- **El sagital de la vista previa sale espejeado respecto a la vista «Sagital
-  izquierdo»** del render: la vista previa pone Posterior a la izquierda, y
-  esa vista del render pone Anterior. Coincide, en cambio, con «Sagital
-  derecho».
+- **La vista previa escala cada template para llenar el recuadro.** Se hace a
+  propósito: a escala real, el cerebro de rata (19 mm) quedaría del 10 % del
+  recuadro y no se vería nada. Para no perder el dato, cada corte lleva una
+  **barra de escala** abajo a la izquierda, como en una figura de artículo.
 - **Las edades de las cohortes MNIInfant no están verificadas** contra la
   documentación de TemplateFlow. Los cohortes que existen son del **1 al 11**
   (no hay un cohorte 0; las versiones anteriores lo ofrecían y fallaba al

@@ -44,7 +44,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image as PILImage, ImageTk
 
-VERSION = "9.15"
+VERSION = "9.16"
 
 
 # ══════════════════════════════════════════════
@@ -220,6 +220,54 @@ class Config:
             cls.ruta.write_text(json.dumps(datos, indent=2), encoding="utf-8")
         except Exception:
             pass
+
+
+def template_por_descargar(clave):
+    """
+    ¿Le falta a este template el archivo que netplotbrain va a pedir?
+
+    TemplateFlow deja un archivo de 0 bytes por cada cosa que todavía no se ha
+    bajado, así que basta con mirar el tamaño. Se consulta el mismo mapa que
+    usa netplotbrain para saber qué archivo pedirá, en vez de adivinarlo.
+
+    Devuelve True solo si hay certeza de que falta; ante cualquier duda, False,
+    para no asustar con un aviso de descarga que no va a ocurrir.
+    """
+    if not clave:
+        return False
+    try:
+        import json as _json
+        import netplotbrain as _npb
+        from templateflow import conf as _tfconf
+
+        base = Path(_npb.__file__).resolve().parent
+        mapa = None
+        for ruta in base.rglob("template_get_kwargs.json"):
+            mapa = _json.loads(ruta.read_text(encoding="utf-8"))
+            break
+        if not mapa:
+            return False
+
+        nombre, cohorte = clave, None
+        m = re.match(r"^(.*?)_cohort-(\d+)$", clave)
+        if m:
+            nombre, cohorte = m.group(1), int(m.group(2))
+        kwargs = mapa.get(nombre)
+        if not kwargs:
+            return False
+
+        consulta = dict(kwargs)
+        consulta["template"] = nombre
+        if cohorte is not None:
+            consulta["cohort"] = cohorte
+        consulta["return_type"] = "file"
+        archivos = _tfconf.TF_LAYOUT.get(**consulta)
+        if not archivos:
+            return False
+        # 0 bytes = marcador de «aún no descargado»
+        return all(os.path.getsize(f) == 0 for f in archivos)
+    except Exception:
+        return False
 
 
 # ══════════════════════════════════════════════
@@ -789,7 +837,19 @@ class ValidadorDatos:
 class GestorTemplates:
     @staticmethod
     def carpeta():
-        return Path(os.environ.get("TEMPLATEFLOW_HOME", Path.home() / ".cache" / "templateflow"))
+        """
+        Dónde guarda TemplateFlow sus archivos.
+
+        Se le pregunta a la propia librería en vez de suponer ~/.cache: en
+        Windows usa AppData\\Local\\templateflow, y dar por buena la ruta de
+        Linux hacía que la aplicación creyera que no había nada descargado.
+        """
+        try:
+            from templateflow import conf as _tfconf
+            return Path(_tfconf.TF_HOME)
+        except Exception:
+            return Path(os.environ.get("TEMPLATEFLOW_HOME",
+                                       Path.home() / ".cache" / "templateflow"))
 
     @staticmethod
     def disponibles():
@@ -800,9 +860,21 @@ class GestorTemplates:
 
     @staticmethod
     def descargado(nombre):
+        """
+        ¿Hay algo realmente descargado de este template?
+
+        Se mira el TAMAÑO de los archivos, no si existen: TemplateFlow crea un
+        archivo de 0 bytes por cada cosa que todavía no has bajado, así que
+        con solo comprobar su existencia todo parecía descargado siempre.
+        """
         base = nombre.split("_cohort")[0]
         carpeta = GestorTemplates.carpeta() / f"tpl-{base}"
-        return carpeta.exists() and any(carpeta.rglob("*.nii*"))
+        if not carpeta.exists():
+            return False
+        try:
+            return any(f.stat().st_size > 0 for f in carpeta.rglob("*.nii*"))
+        except OSError:
+            return False
 
     @staticmethod
     def descargar(nombre):
@@ -1102,6 +1174,7 @@ class VistaPrevia(ttk.Frame):
 
         self.estilo = "surface"       # se refleja en el tono del fondo
         self.hemisferio = "ambos"     # recorta el coronal y el transversal
+        self.vista_sagital_invertida = False   # Anterior a la izquierda, como la vista L
         self.clave_template = None    # template que se está mostrando
         self.fondos = {}              # caché en memoria: clave -> cortes ya cargados
         self._generando = set()       # claves encoladas o generándose ahora
@@ -1297,6 +1370,46 @@ class VistaPrevia(ttk.Frame):
         self.estilo = estilo
         self.programar()
 
+    @staticmethod
+    def _barra_escala(cv, w, h, esc):
+        """
+        Dibuja una barra con su medida en milímetros.
+
+        Hace falta porque cada template se escala para llenar el recuadro: un
+        cerebro de rata y uno adulto se ven igual de grandes, y sin referencia
+        no hay forma de saber cuál es cuál. Con la barra, el tamaño real se lee
+        de un vistazo sin dejar a la rata del tamaño de una moneda.
+        """
+        if esc <= 0:
+            return
+        # Se elige una medida redonda que ocupe cerca de un cuarto del ancho
+        objetivo = (w * 0.25) / esc
+        bonitos = [1, 2, 5, 10, 20, 50, 100, 200]
+        mm = min(bonitos, key=lambda x: abs(x - objetivo))
+        largo = mm * esc
+        if largo < 12 or largo > w - 24:
+            return
+        x1, y1 = 10, h - 9
+        cv.create_line(x1, y1, x1 + largo, y1, fill=C["texto2"], width=2)
+        for x in (x1, x1 + largo):   # topes verticales en los extremos
+            cv.create_line(x, y1 - 3, x, y1 + 3, fill=C["texto2"])
+        cv.create_text(x1 + largo / 2, y1 - 8, text=f"{mm} mm",
+                       fill=C["texto2"], font=("", 7))
+
+    def fijar_vista(self, codigo):
+        """
+        Alinea el sagital con la vista elegida.
+
+        Solo importa para el sagital: 'L' mira el cerebro desde la izquierda y
+        deja Anterior a la izquierda; las demás vistas dejan Anterior a la
+        derecha, que es como venía la vista previa.
+        """
+        invertida = (codigo == "L")
+        if invertida == self.vista_sagital_invertida:
+            return
+        self.vista_sagital_invertida = invertida
+        self.programar()
+
     def fijar_hemisferio(self, hemi):
         if hemi == self.hemisferio:
             return
@@ -1407,11 +1520,16 @@ class VistaPrevia(ttk.Frame):
             else:
                 h0, h1, v0, v1 = cfg["lim"]
             esc = min((w - 26) / (h1 - h0), (h - 22) / (v1 - v0))
+            # El render, visto desde la izquierda, pone Anterior a la izquierda;
+            # desde la derecha, al revés. El sagital de la vista previa sigue a
+            # la vista elegida para que las dos imágenes se puedan comparar.
+            invertir = (nombre == "Sagital" and self.vista_sagital_invertida)
             ox = w / 2 - esc * (h0 + h1) / 2
             oy = h / 2 + esc * (v0 + v1) / 2
 
-            def px(hh, vv):
-                return ox + esc * hh, oy - esc * vv
+            def px(hh, vv, _inv=invertir):
+                x = ox + esc * (h0 + h1 - hh) if _inv else ox + esc * hh
+                return x, oy - esc * vv
 
             dibujado_fondo = False
             if datos_fondo is not None:
@@ -1423,6 +1541,8 @@ class VistaPrevia(ttk.Frame):
                     img = datos_fondo["imagen"]
                     img = self._recortar_hemisferio(img, nombre, h0, h1)
                     img = self._aplicar_estilo(img)
+                    if invertir:
+                        img = img.transpose(PILImage.FLIP_LEFT_RIGHT)
                     img = img.resize((aw, ah), PILImage.LANCZOS)
                     img = self._puntear(img)
                     # master explícito: sin él, ImageTk usa el root por omisión de
@@ -1458,8 +1578,12 @@ class VistaPrevia(ttk.Frame):
                 x1, y1 = px(0, v1)
                 cv.create_line(x0, y0, x1, y1, fill=C["guia"], dash=(3, 3))
             # etiquetas de orientación
-            cv.create_text(6, h / 2, text=cfg["izq"], anchor="w", fill=C["texto2"], font=("", 8))
-            cv.create_text(w - 6, h / 2, text=cfg["der"], anchor="e", fill=C["texto2"], font=("", 8))
+            # Al invertir el sagital, las etiquetas se intercambian: si no, la
+            # imagen diría Anterior donde está el occipucio.
+            etq_izq, etq_der = (cfg["der"], cfg["izq"]) if invertir else (cfg["izq"], cfg["der"])
+            cv.create_text(6, h / 2, text=etq_izq, anchor="w", fill=C["texto2"], font=("", 8))
+            cv.create_text(w - 6, h / 2, text=etq_der, anchor="e", fill=C["texto2"], font=("", 8))
+            self._barra_escala(cv, w, h, esc)
             cv.create_text(w / 2, 8, text=cfg["sup"], fill=C["texto2"], font=("", 8))
             cv.create_text(w / 2, h - 8, text=cfg["inf"], fill=C["texto2"], font=("", 8))
 
@@ -1589,7 +1713,8 @@ class AplicacionNetPlotBrain:
 
         seccion("Visualización")
         self.var_vista = tk.StringVar(value="Cuatro vistas")
-        combo("Vista", self.var_vista, VISTAS)
+        combo("Vista", self.var_vista, VISTAS,
+              lambda e: self.vista_previa.fijar_vista(self._codigo_vista()))
         self.var_hemisferio = tk.StringVar(value="ambos")
         combo("Hemisferio", self.var_hemisferio, HEMISFERIOS,
               lambda e: self.vista_previa.fijar_hemisferio(self.var_hemisferio.get()))
@@ -1611,7 +1736,10 @@ class AplicacionNetPlotBrain:
         f = ttk.Frame(izquierdo, style="Panel.TFrame")
         f.pack(fill="x", pady=(10, 2))
         ttk.Label(f, text="Título", width=15, style="Panel.TLabel").pack(side="left")
-        self.var_titulo = tk.StringVar(value="Mi red cerebral")
+        # Sin título por omisión: lo normal es que la figura vaya a un
+        # artículo o una presentación, donde el pie lo pone el documento.
+        # Quien lo quiera, lo escribe.
+        self.var_titulo = tk.StringVar(value="")
         ttk.Entry(f, textvariable=self.var_titulo).pack(side="right", fill="x", expand=True)
 
         ttk.Separator(izquierdo).pack(fill="x", pady=10)
@@ -1802,6 +1930,11 @@ class AplicacionNetPlotBrain:
         except ValueError:
             xyz = None
         self.vista_previa.fijar_candidato(xyz)
+
+    def _clave_template_actual(self):
+        """La clave del template elegido ('WHS', 'MNIInfant_cohort-3'...)."""
+        nombre = self._nombre_template(self.var_template.get())
+        return None if nombre == "__custom__" else nombre
 
     def _codigo_vista(self):
         """El código que entiende netplotbrain ('L', 'preset-4'...) a partir del
@@ -2577,6 +2710,32 @@ class AplicacionNetPlotBrain:
                 messagebox.showerror("Error", "Atlas no reconocido.")
                 return None
 
+        # Las aristas de la tabla llevan índices de fila. Si los nodos salen de
+        # un atlas o un NIfTI, esos índices pasan a señalar parcelas cualesquiera
+        # y las líneas dejan de significar nada. Como los índices siguen siendo
+        # válidos, nada falla: se dibuja una figura que parece correcta y no lo
+        # es, que es peor que un error.
+        if modo_nodos in ("atlas", "nifti") and self.modo_aristas.get() == "tabla":
+            try:
+                n_aristas = len(self.editor_aristas.obtener_dataframe())
+            except Exception:
+                n_aristas = 0
+            if n_aristas:
+                fuente = ("el atlas" if modo_nodos == "atlas" else "el NIfTI de parcelación")
+                seguir = messagebox.askyesno(
+                    "Las aristas no corresponden a estos nodos",
+                    f"Los nodos vienen de {fuente}, pero las {n_aristas} aristas salen de la "
+                    "tabla, donde «i» y «j» son números de fila de la tabla de nodos.\n\n"
+                    "Aplicados a una parcelación, esos números apuntan a regiones "
+                    "cualesquiera: las líneas se dibujarán, pero no representan ninguna "
+                    "conexión real.\n\n"
+                    "Para conectividad de verdad entre las regiones, carga una matriz de "
+                    "adyacencia del tamaño de la parcelación en la pestaña «Matriz de "
+                    "adyacencia».\n\n"
+                    "¿Generar la figura de todas formas?")
+                if not seguir:
+                    return None
+
         if self.var_tipo_nodo.get() == "parcels" and modo_nodos == "tabla":
             messagebox.showerror(
                 "Tipo de nodo no compatible",
@@ -2623,11 +2782,17 @@ class AplicacionNetPlotBrain:
             "template_alpha": self.var_opacidad.get() / 100.0,
             "template_voxelsize": voxel,
             "view": self._codigo_vista(),
-            "title": self.var_titulo.get(),
+            "title": self.var_titulo.get().strip(),
             "node_type": self.var_tipo_nodo.get(),
             "node_scale": escala,
             "node_alpha": 0.9,
         }
+        if not kw["title"]:
+            # Se quita la clave en vez de mandarla vacía: 'title' entra en
+            # netplotbrain por **kwargs y no hay garantía de que trate "" igual
+            # que no recibirlo.
+            del kw["title"]
+
         if kw["node_type"] == "parcels" and "node_color" not in kw:
             # netplotbrain usa node_color='salmon' por omisión y se lo pasa tal
             # cual como colormap a las parcelas, así que las pintaba TODAS del
@@ -2746,7 +2911,11 @@ class AplicacionNetPlotBrain:
 
     def _renderizar_local(self, kw):
         template = kw["template"]
-        descarga = isinstance(template, str) and not os.path.exists(template) and not GestorTemplates.descargado(template)
+        # template_por_descargar mira el archivo exacto que netplotbrain va a
+        # pedir; GestorTemplates.descargado solo dice si hay algo del template,
+        # que no basta: puedes tener bajado el T1w y faltarte el probseg.
+        descarga = (isinstance(template, str) and not os.path.exists(template)
+                    and template_por_descargar(self._clave_template_actual()))
         mensaje = ("Descargando el template desde TemplateFlow…\n(solo la primera vez, puede tardar varios minutos)"
                    if descarga else "Generando la figura…")
         self.var_estado.set("Generando la figura…")
