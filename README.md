@@ -178,6 +178,12 @@ infantil o al cerebro de rata, el fondo cambia con él, con su tamaño real: el
 WHS de rata mide unos 19 mm de ancho frente a los 194 mm del MNI, y la vista
 previa lo refleja en lugar de dibujar siempre un cerebro adulto.
 
+**El Estilo y el Hemisferio también se reflejan.** Al cambiar el estilo, el
+fondo cambia de tono como lo hará el render: `glass` casi transparente,
+`filled` oscuro y sólido, `cloudy` punteado. Y al elegir un solo hemisferio,
+el coronal y el transversal se recortan (el sagital no: de lado se ve igual
+con uno o con los dos). Esto es instantáneo, no descarga ni recalcula nada.
+
 La primera vez que eliges un template, la aplicación baja su volumen más ligero
 (normalmente menos de 1 MB) y lo recorta **en segundo plano**: puedes seguir
 escribiendo mientras tanto, y los cortes aparecen al terminar. Después quedan

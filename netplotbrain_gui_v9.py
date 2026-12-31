@@ -44,7 +44,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image as PILImage, ImageTk
 
-VERSION = "9.14"
+VERSION = "9.15"
 
 
 # ══════════════════════════════════════════════
@@ -110,6 +110,21 @@ PALETA_COMUNIDADES = ["#1F5F8B", "#B5581E", "#3F7D4E", "#7A4E9C",
 # El orden empareja cada plano con sus dos sentidos.
 # Debe ir a la par de FORMATO en generar_vista_previa.py
 FORMATO_VISTA_PREVIA = 2
+
+# Cómo se ve cada estilo en la vista previa, para que anticipe el render.
+# (base, ganancia, fuerza): el gris final es 255 - (base + ganancia*grosor)*fuerza,
+# con el grosor normalizado de 0 a 1. Más fuerza = más oscuro y más opaco.
+#   surface  la cáscara de siempre
+#   glass    netplotbrain lo dibuja casi transparente -> mucho más claro
+#   filled   relleno sólido -> oscuro y plano
+#   cloudy   nube de puntos -> como surface pero punteado (ver PUNTEADO)
+TONOS_ESTILO = {
+    "surface": (0.35, 0.65, 72),
+    "glass":   (0.16, 0.42, 40),
+    "filled":  (0.60, 0.40, 135),
+    "cloudy":  (0.30, 0.62, 78),
+}
+PUNTEADO = 3   # en 'cloudy' se deja 1 de cada N píxeles; el resto va a blanco
 
 VISTAS_NOMBRE = [
     ("Sagital izquierdo", "L"),
@@ -1085,6 +1100,8 @@ class VistaPrevia(ttk.Frame):
         self.lienzos = {}
         self._fotos = {}  # referencias vivas a los ImageTk.PhotoImage (si no, Tk las recicla)
 
+        self.estilo = "surface"       # se refleja en el tono del fondo
+        self.hemisferio = "ambos"     # recorta el coronal y el transversal
         self.clave_template = None    # template que se está mostrando
         self.fondos = {}              # caché en memoria: clave -> cortes ya cargados
         self._generando = set()       # claves encoladas o generándose ahora
@@ -1273,6 +1290,84 @@ class VistaPrevia(ttk.Frame):
             texto = "Vista esquemática aproximada. No representa el template real."
         self.etq_pie.configure(text=texto)
 
+    def fijar_estilo(self, estilo):
+        """El estilo del template cambia solo el tono, no los datos del fondo."""
+        if estilo == self.estilo:
+            return
+        self.estilo = estilo
+        self.programar()
+
+    def fijar_hemisferio(self, hemi):
+        if hemi == self.hemisferio:
+            return
+        self.hemisferio = hemi
+        self.programar()
+
+    def _aplicar_estilo(self, imagen):
+        """
+        Reajusta el tono del fondo al estilo elegido.
+
+        La imagen guardada trae el grosor ya convertido a gris con la fórmula
+        de 'surface'. Aquí se deshace esa conversión para recuperar el grosor y
+        se vuelve a aplicar con los números del estilo actual. Se hace al
+        dibujar y no al generar para que cambiar de estilo sea instantáneo y no
+        obligue a volver a descargar ni recortar nada.
+        """
+        base_s, gan_s, fza_s = TONOS_ESTILO["surface"]
+        base, gan, fza = TONOS_ESTILO.get(self.estilo, TONOS_ESTILO["surface"])
+        if (base, gan, fza) == (base_s, gan_s, fza_s) and self.estilo != "cloudy":
+            return imagen
+
+        tabla = []
+        for gris in range(256):
+            relleno_s = (255 - gris) / fza_s          # base_s + gan_s*grosor
+            if relleno_s <= 0.001:                    # fondo: se queda blanco
+                tabla.append(255)
+                continue
+            grosor = min(max((relleno_s - base_s) / gan_s, 0.0), 1.0)
+            tabla.append(int(round(max(0.0, min(255.0, 255.0 - (base + gan * grosor) * fza)))))
+        return imagen.point(tabla)
+
+    def _puntear(self, imagen):
+        """
+        Convierte el fondo en nube de puntos, para el estilo 'cloudy'.
+
+        Va DESPUÉS de escalar, no antes: si se puntea a la resolución de
+        origen, el suavizado del escalado promedia los puntos y el resultado
+        queda como un gris claro uniforme, indistinguible de 'glass'.
+        """
+        if self.estilo != "cloudy":
+            return imagen
+        import numpy as _np
+        arr = _np.asarray(imagen).copy()
+        fil, col = _np.indices(arr.shape)
+        # En diagonal, para que no se formen filas ni columnas visibles
+        arr[((fil + col) % PUNTEADO) != 0] = 255
+        return PILImage.fromarray(arr, mode="L")
+
+    def _recortar_hemisferio(self, imagen, nombre, h0, h1):
+        """
+        Deja solo el hemisferio elegido en los cortes cuyo eje horizontal es
+        izquierda-derecha. En el sagital no se toca: un cerebro visto de lado
+        se ve prácticamente igual con uno o con los dos hemisferios.
+        """
+        if self.hemisferio == "ambos" or nombre == "Sagital":
+            return imagen
+        ancho, alto = imagen.size
+        if h1 <= h0:
+            return imagen
+        # x = 0 es la línea media; se calcula en qué columna cae
+        col_media = int(round((0.0 - h0) / (h1 - h0) * ancho))
+        col_media = max(0, min(ancho, col_media))
+        arr = imagen.copy()
+        blanco = PILImage.new("L", imagen.size, 255)
+        if self.hemisferio in ("left", "izquierdo", "L"):
+            # izquierda anatómica = x negativa = mitad izquierda de la imagen
+            blanco.paste(arr.crop((0, 0, col_media, alto)), (0, 0))
+        else:
+            blanco.paste(arr.crop((col_media, 0, ancho, alto)), (col_media, 0))
+        return blanco
+
     def fijar_escala(self, escala):
         self.escala = escala
         self.programar()
@@ -1325,7 +1420,11 @@ class VistaPrevia(ttk.Frame):
                 aw = max(int(round(esc * (h1 - h0))), 1)
                 ah = max(int(round(esc * (v1 - v0))), 1)
                 try:
-                    img = datos_fondo["imagen"].resize((aw, ah), PILImage.LANCZOS)
+                    img = datos_fondo["imagen"]
+                    img = self._recortar_hemisferio(img, nombre, h0, h1)
+                    img = self._aplicar_estilo(img)
+                    img = img.resize((aw, ah), PILImage.LANCZOS)
+                    img = self._puntear(img)
                     # master explícito: sin él, ImageTk usa el root por omisión de
                     # tkinter, que no siempre es esta ventana, y la imagen puede
                     # quedar registrada en otro intérprete y «no existir» al usarla.
@@ -1480,7 +1579,8 @@ class AplicacionNetPlotBrain:
         ttk.Button(self.marco_nifti, text="Elegir NIfTI…", command=self._elegir_template_nifti).pack(side="right")
 
         self.var_estilo = tk.StringVar(value="surface")
-        combo("Estilo", self.var_estilo, ESTILOS)
+        combo("Estilo", self.var_estilo, ESTILOS,
+              lambda e: self.vista_previa.fijar_estilo(self.var_estilo.get()))
         self.var_opacidad = tk.IntVar(value=30)
         FilaDeslizador(izquierdo, "Opacidad (%)", self.var_opacidad, 1, 100).pack(fill="x", pady=2)
         self.var_voxel = tk.IntVar(value=2)
@@ -1491,7 +1591,8 @@ class AplicacionNetPlotBrain:
         self.var_vista = tk.StringVar(value="Cuatro vistas")
         combo("Vista", self.var_vista, VISTAS)
         self.var_hemisferio = tk.StringVar(value="ambos")
-        combo("Hemisferio", self.var_hemisferio, HEMISFERIOS)
+        combo("Hemisferio", self.var_hemisferio, HEMISFERIOS,
+              lambda e: self.vista_previa.fijar_hemisferio(self.var_hemisferio.get()))
         self.var_cuadros = tk.IntVar(value=8)
         FilaDeslizador(izquierdo, "Cuadros (360)", self.var_cuadros, 4, 24).pack(fill="x", pady=2)
 
