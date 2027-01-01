@@ -29,7 +29,10 @@ El instalador se encarga de todo:
 4. Comprueba que `tkinter` funcione y, si falta, dice cómo instalarlo.
 5. Genera las imágenes de vista previa a partir de un template real.
 6. Descarga los templates de TemplateFlow (opcional, te pregunta).
-7. Crea un acceso directo en el escritorio (Windows).
+7. Crea un acceso directo en el escritorio y en el menú Inicio (Windows).
+   Desde el menú Inicio también lo encuentra la búsqueda de Windows al
+   escribir «NetPlotBrain», que es lo que necesita quien no tenga el
+   escritorio a la vista.
 
 ### Si el instalador falla o se queda colgado
 

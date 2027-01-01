@@ -579,6 +579,58 @@ def escritorio_windows():
     return None
 
 
+def menu_inicio_windows():
+    """
+    Carpeta del menú Inicio de este usuario.
+
+    Un .lnk puesto ahí aparece en la lista de aplicaciones de Inicio y, lo más
+    útil, lo encuentra la búsqueda de Windows al escribir «NetPlotBrain». Es
+    la carpeta del usuario, no la de todos: así no hace falta ser
+    administrador. Igual que con el Escritorio, se pregunta primero al
+    registro, porque la carpeta puede estar movida o traducida.
+    """
+    candidatos = []
+    try:
+        import winreg
+        clave = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, clave) as k:
+            valor, _ = winreg.QueryValueEx(k, "Programs")
+            candidatos.append(os.path.expandvars(valor))
+    except Exception:
+        pass
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        candidatos.append(os.path.join(appdata, "Microsoft", "Windows",
+                                       "Start Menu", "Programs"))
+    for ruta in candidatos:
+        if ruta and os.path.isdir(ruta):
+            return ruta
+    return None
+
+
+def escribir_atajo(atajo, destino, guion, trabajo, icono):
+    """
+    Crea un .lnk con PowerShell.
+
+    Con PowerShell en lugar de pywin32: viene con Windows, así que no hay que
+    instalar nada y hay una cosa menos que pueda fallar.
+    """
+    ps = (
+        "$ErrorActionPreference='Stop';"
+        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:ATAJO);"
+        "$s.TargetPath=$env:DESTINO;"
+        "$s.Arguments='\"'+$env:GUION+'\"';"
+        "$s.WorkingDirectory=$env:TRABAJO;"
+        "if(Test-Path $env:ICONO){$s.IconLocation=$env:ICONO};"
+        "$s.Save()"
+    )
+    entorno = dict(os.environ, ATAJO=str(atajo), DESTINO=str(destino),
+                   GUION=str(guion), TRABAJO=str(trabajo), ICONO=str(icono))
+    hecho = correr(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                   env=entorno, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return hecho and os.path.exists(atajo)
+
+
 def crear_acceso_directo():
     if not ES_WINDOWS:
         print("  Para abrir la aplicación:")
@@ -590,34 +642,29 @@ def crear_acceso_directo():
     pythonw = Path(py).with_name("pythonw.exe")
     destino = str(pythonw if pythonw.exists() else py)
 
-    escritorio = escritorio_windows()
-    if escritorio is None:
-        aviso("No se encontró la carpeta del Escritorio. Para abrir la aplicación:")
-        print(f"      \"{destino}\" \"{RAIZ / APP}\"")
-        return
-
-    atajo = os.path.join(escritorio, "NetPlotBrain GUI.lnk")
     icono = RAIZ / "netplotbrain_gui.ico"
+    # Dos sitios: el escritorio, para quien busca el icono con la vista, y el
+    # menú Inicio, que además lo hace aparecer al escribir «NetPlotBrain» en la
+    # búsqueda de Windows. Se intentan los dos; que falle uno no estropea el
+    # otro, y basta con que salga uno para no dejar al usuario sin forma de
+    # abrir la aplicación con el ratón.
+    sitios = [("el escritorio", escritorio_windows()),
+              ("el menú Inicio", menu_inicio_windows())]
+    creados = []
+    for etiqueta, carpeta in sitios:
+        if carpeta is None:
+            continue
+        atajo = os.path.join(carpeta, "NetPlotBrain GUI.lnk")
+        if escribir_atajo(atajo, destino, RAIZ / APP, RAIZ, icono):
+            creados.append((etiqueta, carpeta))
 
-    # Se crea con PowerShell en lugar de pywin32: PowerShell viene con Windows,
-    # así que no hay que instalar nada y hay una cosa menos que pueda fallar.
-    ps = (
-        "$ErrorActionPreference='Stop';"
-        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:ATAJO);"
-        "$s.TargetPath=$env:DESTINO;"
-        "$s.Arguments='\"'+$env:GUION+'\"';"
-        "$s.WorkingDirectory=$env:TRABAJO;"
-        "if(Test-Path $env:ICONO){$s.IconLocation=$env:ICONO};"
-        "$s.Save()"
-    )
-    entorno = dict(os.environ, ATAJO=atajo, DESTINO=destino,
-                   GUION=str(RAIZ / APP), TRABAJO=str(RAIZ), ICONO=str(icono))
-    hecho = correr(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
-                   env=entorno, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-    if hecho and os.path.exists(atajo):
-        ok("Acceso directo «NetPlotBrain GUI» creado en el escritorio.")
-        print(f"      {escritorio}")
+    if creados:
+        donde = " y en ".join(e for e, _ in creados)
+        ok(f"Acceso directo «NetPlotBrain GUI» creado en {donde}.")
+        for _, carpeta in creados:
+            print(f"      {carpeta}")
+        if any(e == "el menú Inicio" for e, _ in creados):
+            print("      También sale al escribir «NetPlotBrain» en la búsqueda de Windows.")
     else:
         aviso("No se pudo crear el acceso directo (no es grave). Para abrir la aplicación:")
         print(f"      \"{destino}\" \"{RAIZ / APP}\"")
